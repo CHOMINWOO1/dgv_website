@@ -30,9 +30,42 @@ const fixedSegment=fixed.conversionSegments[1];
 assert.equal(fixedSegment.minutes-fixedSegment.plannedMinutes,45);
 assert.equal(fixedSegment.extraHourlyRate,30000);
 assert.equal(fixedSegment.baseAmount,4200000);
-assert.equal(fixedSegment.extraAmount,22500);
-assert.equal(fixed.monthlyExtraAmount,22500);
+assert.equal(fixedSegment.extraPaidMinutes,30);
+assert.equal(fixedSegment.extraAmount,15000);
+assert.equal(fixed.monthlyExtraPaidMinutes,30);
+assert.equal(fixed.monthlyExtraAmount,15000);
 assert.equal(fixed.conversionSegments[0].extraHourlyRate,undefined);
-assert.equal(fixed.wageBreakdown.find(row=>row.code==='employment_segment_extra').amount,22500);
+assert.equal(fixed.wageBreakdown.find(row=>row.code==='employment_segment_extra').amount,15000);
+
+const separateTerms=calculate({
+  ...input,
+  terms:[hourly,monthly,{...monthly,id:'m2',effective_from:'2026-11-20',rate:8000000}],
+  records:records.map(row=>{
+    if(row.occurred_at==='2026-11-13T20:45:00'||row.occurred_at==='2026-11-20T20:00:00'){
+      return {...row,occurred_at:row.occurred_at.slice(0,10)+'T20:10:00'};
+    }
+    return row;
+  }),
+});
+const fullTimeSegments=separateTerms.conversionSegments.filter(segment=>segment.type==='full_time');
+assert.equal(fullTimeSegments.length,2);
+assert.deepEqual(Array.from(fullTimeSegments,segment=>segment.minutes-segment.plannedMinutes),[10,10]);
+assert.equal(fullTimeSegments.reduce((sum,segment)=>sum+segment.extraPaidMinutes,0),30);
+assert.equal(separateTerms.monthlyExtraPaidMinutes,30);
+assert.equal(separateTerms.monthlyExtraAmount,15000,"the month's overtime crosses the threshold across two full-time segments");
+
+const hourlyAcrossSegments=calculate({
+  ...backwards,
+  conversions:[{...conversion,prior_salary_amount:null},reverse],
+  records:['2026-11-03','2026-11-20'].flatMap(date=>[
+    {employee_id:'e',occurred_at:date+'T10:00:00',punch_type:'in'},
+    {employee_id:'e',occurred_at:date+'T10:10:00',punch_type:'out'},
+  ]),
+});
+const hourlySegments=hourlyAcrossSegments.conversionSegments.filter(segment=>segment.kind==='hourly');
+assert.deepEqual(Array.from(hourlySegments,segment=>segment.minutes),[10,10]);
+assert.equal(hourlyAcrossSegments.hourlyPaidMinutes,30);
+assert.deepEqual(Array.from(hourlySegments,segment=>segment.baseAmount),[6250,7500],
+  "both hourly segments share one 30-minute allocation across separate contracts");
 
 console.log('Employment conversion calculation: agreed probation, automatic hourly, both directions, repeated changes, historical type, first-day conversion, future pending, no mutation and period totals passed.');
