@@ -27,6 +27,7 @@ const closeDay=async(type,manual=false)=>{await field("dayForm","day_type").sele
 try{
   await page.goto(`${origin}/payroll.html`);await page.locator("#ledgerBody [data-employee]").first().waitFor();
   await page.evaluate(id=>{
+    __payrollTest.db.payroll_employees.find(employee=>employee.id===id).employment_type="full_time";
     // September has five Wednesdays, so this weekly rest pattern plans 25 × 8h.
     for(let day=1;day<=30;day++){
       const date=`2026-09-${String(day).padStart(2,"0")}`;if(new Date(`${date}T00:00:00Z`).getUTCDay()===3)continue;
@@ -84,7 +85,7 @@ try{
   if(process.env.PAYROLL_CAPTURE_DOWNLOAD){await page.evaluate(()=>{window.DGV_XLSX={...DGV_XLSX,downloadWorkbook(options){window.__testWorkbookBytes=Array.from(DGV_XLSX.buildWorkbookBytes(options));}};});await page.locator('#downloadTax').click();await idle();bytes=Buffer.from(await page.evaluate(()=>window.__testWorkbookBytes));}
   else {const downloadEvent=page.waitForEvent("download");await page.locator("#downloadTax").click();const workbook=await downloadEvent;bytes=await readFile(await workbook.path());}
   const xml=bytes.toString();
-  assert.equal(bytes.readUInt32LE(),0x04034b50);assert.match(xml,/월 기준분/);assert.match(xml,/자동 계산 시급/);assert.match(xml,/<v>12000<\/v>/);assert.match(xml,/<v>12030<\/v>/);assert.match(xml,/<v>35000<\/v>/);assert.match(xml,/<v>17500<\/v>/);assert.match(xml,/<v>7017550<\/v>/);
+  assert.equal(bytes.readUInt32LE(),0x04034b50);assert.match(xml,/월 기준분/);assert.match(xml,/초과수당 시급/);assert.match(xml,/<v>12000<\/v>/);assert.match(xml,/<v>12030<\/v>/);assert.match(xml,/<v>35000<\/v>/);assert.match(xml,/<v>17500<\/v>/);assert.match(xml,/<v>7017550<\/v>/);
   const popupEvent=page.waitForEvent("popup");await page.locator("#printTax").click();const popup=await popupEvent;await popup.waitForFunction(()=>window.__printed===true);assert.match(await popup.locator("body").innerText(),/월 정산시급/);assert.match(await popup.locator("body").innerText(),/7[.,]017[.,]550/);assert.match(await popup.locator("body").innerText(),/35[.,]000/);assert.equal(await popup.locator("table").count(),1);
   await page.locator("#closeTaxPreview").click();await openPayrollView(page,"ledger");
   if(process.env.PAYROLL_SCREENSHOTS){
@@ -101,6 +102,9 @@ try{
   assert.deepEqual(await page.evaluate(ids=>__payrollTest.db.payroll_terms.filter(term=>ids.includes(term.id)),beforeSalaryEdit.map(term=>term.id)),beforeSalaryEdit,"salary edit appends an effective-date version and preserves all prior conditions");
   await openPayrollView(page,"ledger");
   await page.locator("#month").fill("2026-11");await page.locator("#month").dispatchEvent("change");await idle();assert.equal((await summary()).baseAmount,8000000);
+  assert.equal((await summary()).monthlyExtraHourlyRate,30000,"the November wage schedule uses the fixed extra rate regardless of the reviewed salary");
+  assert.match(await page.locator('[data-testid="month-hourly-rate"]').innerText(),/30[.,]000/);
+  assert.match(await page.locator("#detailSummary").innerText(),/고정 초과 시급/);
   await page.locator("#month").fill("2026-09");await page.locator("#month").dispatchEvent("change");await idle();assert.match(await page.locator('[data-testid="month-extra-amount"]').innerText(),/17[.,]500/);assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_runs[0].total),7017550,"new salary version keeps the finalized September payroll intact");
 
   // A midmonth hire uses the contract effective on the hire date, including
