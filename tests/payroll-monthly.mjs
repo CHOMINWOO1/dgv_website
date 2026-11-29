@@ -52,7 +52,9 @@ assert.equal(report.monthlyExtraHourlyRate, 30000);
 assert.equal(report.monthlyExtraRateSource, "fixed_full_time_rate");
 assert.equal(report.unresolved, 0);
 report = calculate({ month: "2026-11", records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:30" } } }), today: "2026-12-01" });
-assert.equal(report.monthlyExtraAmount, 15000, "November pays fixed 30k/hour on the month's positive net minutes");
+assert.equal(report.monthlyExtraAmount, 15000, "November pays 30,000 VND per rounded hour on the month's positive net minutes");
+assert.equal(report.monthlyExtraMinutes, 30);
+assert.equal(report.monthlyExtraPaidMinutes, 30);
 assert.equal(report.baseAmount, 7000000);
 assert.equal(report.monthlyExtraBasisAmount, 30000);
 assert.equal(report.monthlyExtraBasisMinutes, 60);
@@ -67,6 +69,23 @@ assert.equal(rules.fullTimeExtraHourlyRate("2026-10", "full_time"), null);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "full_time"), 30000);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-12", "full_time"), 30000);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "part_time"), null);
+
+for (const [actual, expected] of [[0, 0], [19, 0], [20, 30], [29, 30], [30, 30], [49, 30], [50, 60], [79, 60], [80, 90]]) {
+  assert.equal(rules.roundPaidMinutes(actual), expected, `round ${actual} actual minutes to ${expected} paid minutes`);
+}
+
+for (const [secondEnd, actualExtra, paidExtra] of [["20:09", 19, 0], ["20:10", 20, 30], ["20:39", 49, 30], ["20:40", 50, 60]]) {
+  report = calculate({ month: "2026-11", today: "2026-12-01",
+    records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:10" }, "2026-11-03": { end: secondEnd } } }),
+  });
+  assert.equal(report.monthlyActualMinutes, 200 * 60 + actualExtra);
+  assert.equal(report.monthlyBalanceMinutes, actualExtra);
+  assert.equal(report.monthlyExtraMinutes, actualExtra);
+  assert.equal(report.monthlyExtraPaidMinutes, paidExtra);
+  assert.equal(report.monthlyExtraAmount, paidExtra * 500);
+  assert.equal(report.wageBreakdown.find((line) => line.code === "monthly_net_extra").minutes, paidExtra);
+  assert.equal(report.baseAmount, 7000000);
+}
 
 // Today's +1 hour is offset against tomorrow's -2 hours across the entire month.
 report = calculate({ records: fullRecords({ changes: { "2026-10-01": { end: "21:00" }, "2026-10-02": { end: "18:00" } } }) });
