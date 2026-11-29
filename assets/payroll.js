@@ -286,7 +286,7 @@
       : !manual && row.monthlyProration?.applied
         ? {salaryBasisAmount:row.monthlyProration.fullSalary, salaryBasisMinutes:row.monthlyProration.fullPlannedMinutes}
         : {};
-    const monthlyExtra=row.settlementMode==="monthly_net"?DGV_PAYROLL_RULES.calculateMonthlyExtra({baseAmount,plannedMinutes:row.monthlyPlannedMinutes,extraMinutes:row.monthlyExtraMinutes,...monthlySalaryBasis}):null;
+    const monthlyExtra=row.settlementMode==="monthly_net"?DGV_PAYROLL_RULES.calculateMonthlyExtra({baseAmount,plannedMinutes:row.monthlyPlannedMinutes,extraMinutes:row.monthlyExtraPaidMinutes??row.monthlyExtraMinutes,...monthlySalaryBasis}):null;
     if(row.settlementMode==="monthly_net"&&(monthlyExtra?.amount==null||monthlyExtra?.hourlyRate==null))throw new Error("월 기준시간과 기본급을 확인해 주세요. / Kiểm tra giờ chuẩn tháng và lương cơ bản.");
     const monthlyExtraAmount=monthlyExtra?.amount??Number(row.monthlyExtraAmount||0);
     const monthlyExtraHourlyRate=monthlyExtra?.hourlyRate??row.monthlyExtraHourlyRate;
