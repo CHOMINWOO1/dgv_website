@@ -2,7 +2,7 @@
   "use strict";
   const KINDS = Object.freeze(["ledger", "attendance", "parttime", "cash", "bank", "outstanding", "tax"]);
   const names = { ledger:"Bang_luong", attendance:"Cham_cong", parttime:"Ban_thoi_gian", cash:"Tien_mat", bank:"Chuyen_khoan", outstanding:"Con_phai_tra", tax:"Ho_so_luong" };
-  const monthlyHeadings=["Cách tính / 정산방식","Phút chuẩn tháng / 월 기준분","Phút thực tế tháng / 월 실제분","Chênh lệch ròng / 월 순차이분","Phút vượt dương / 월 양수초과분","Đơn giá vượt giờ / 초과수당 시급","Tiền vượt tháng / 월 초과수당","Lịch mặc định / 기본근무표 사용"];
+  const monthlyHeadings=["Cách tính / 정산방식","Phút chuẩn tháng / 월 기준분","Phút thực tế tháng / 월 실제분","Chênh lệch ròng / 월 순차이분","Phút vượt tính lương / 월 추가 지급분","Đơn giá vượt giờ / 초과수당 시급","Tiền vượt tháng / 월 초과수당","Lịch mặc định / 기본근무표 사용"];
   const monthlyNote="Khi chốt lương, phần vượt tháng nằm trong tổng phụ cấp; không cộng thêm lần nữa. Số phút là toàn tháng, không phải tổng riêng của khoảng ngày lọc. / 월 초과수당은 확정 시 수당 합계에 포함됩니다. 시간은 선택기간이 아닌 해당 월 전체 기준입니다.";
   const headings = {
     ledger:["ID", "Nhân viên / 직원", "Kỳ lương / 급여월", "Trạng thái / 상태", "Cơ bản / 기본급", "Phụ cấp / 추가수당", "Khấu trừ / 공제", "Đã chốt ban đầu / 최초 확정", "Điều chỉnh / 정정", "Phải trả / 확정급여", "Đã trả ròng / 순지급", "Còn phải trả / 미지급", "Phút làm / 근무분", "Ngày làm / 근무일", "Cần kiểm tra / 확인 필요"],
@@ -166,7 +166,7 @@
   function monthlyValues(snapshot) {
     if(snapshot.settlementMode!=="monthly_net")return [snapshot.settlementMode==="hourly_actual"?"Giờ thực làm / 실제 근무 시급":snapshot.settlementMode==="statutory"?"Theo quy tắc / 규칙 정산":"",null,null,null,null,null,null,""];
     const optional=(key)=>snapshot[key]==null?null:number(snapshot[key],key);
-    return ["Bù trừ toàn tháng / 월간 상계",...['monthlyPlannedMinutes','monthlyActualMinutes','monthlyBalanceMinutes','monthlyExtraMinutes'].map(optional),displayedRate(snapshot.monthlyExtraHourlyRate),optional('monthlyExtraAmount'),snapshot.scheduleDefaultUsed?"Có / 사용":"Không / 미사용"];
+    return ["Bù trừ toàn tháng / 월간 상계",...['monthlyPlannedMinutes','monthlyActualMinutes','monthlyBalanceMinutes'].map(optional),optional(snapshot.monthlyExtraPaidMinutes===undefined?'monthlyExtraMinutes':'monthlyExtraPaidMinutes'),displayedRate(snapshot.monthlyExtraHourlyRate),optional('monthlyExtraAmount'),snapshot.scheduleDefaultUsed?"Có / 사용":"Không / 미사용"];
   }
   function ledgerBody(rows,includeMonthly) {return rows.map(row=>[row.device_user_id,row.name,row.month,row.status,row.base,amount(row.run?.allowances,"allowances"),amount(row.run?.deductions,"deductions"),row.run?number(row.run.total,"total"):null,row.correction,row.approved,row.paid,row.outstanding,amount(row.snapshot.minutes,"minutes"),amount(row.snapshot.workedDays,"worked days"),row.run?0:amount(row.snapshot.unresolved,"unresolved"),...(includeMonthly?monthlyValues(row.snapshot):[])]);}
   function paymentBody(data,rows) {
