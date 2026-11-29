@@ -3,11 +3,42 @@
   const MIN = 60000, DAY = 86400000;
   const core = root.DGV_PAYROLL_CORE;
   const FULL_TIME_EXTRA_START_MONTH = "2026-11";
+  const PAY_ROUNDING_START_MONTH = "2026-11";
   const FULL_TIME_EXTRA_HOURLY_RATE = 30000;
+
+  function usesMonthlyPayRounding(month) {
+    return /^\d{4}-\d{2}$/.test(month) && month >= PAY_ROUNDING_START_MONTH;
+  }
 
   function fullTimeExtraHourlyRate(month, employmentType) {
     return employmentType === "full_time" && /^\d{4}-\d{2}$/.test(month) && month >= FULL_TIME_EXTRA_START_MONTH
       ? FULL_TIME_EXTRA_HOURLY_RATE : null;
+  }
+
+  function roundPaidMinutes(minutes) {
+    const completeBlocks = Math.floor(minutes / 30) * 30;
+    return completeBlocks + (minutes - completeBlocks >= 20 ? 30 : 0);
+  }
+
+  // Share the monthly paid minutes by actual time when more than one rate or
+  // work period applies. Round cumulative shares so the allocated minutes sum exactly.
+  function allocatePaidMinutes(weights, paidMinutes) {
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    if (!total) return weights.map(() => 0);
+    let elapsed = 0, allocated = 0;
+    return weights.map((weight) => {
+      elapsed += weight;
+      const throughCurrent = Math.round(elapsed * paidMinutes / total);
+      const share = throughCurrent - allocated;
+      allocated = throughCurrent;
+      return share;
+    });
+  }
+
+  function allocateHourlyPayForMonth(days) {
+    const weights = days.map((day) => day.actualSeconds);
+    const paidMinutes = roundPaidMinutes(Math.floor(weights.reduce((sum, seconds) => sum + seconds, 0) / 60));
+    return allocatePaidMinutes(weights, paidMinutes);
   }
   const SOURCES = Object.freeze([
     { title: "Bộ luật Lao động 45/2019/QH14, Điều 98, 105–107", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2019/12/45.signed.pdf" },
@@ -256,19 +287,22 @@
     const monthlyExtraMinutes = Math.max(0, monthlyBalanceMinutes);
     const wageBreakdown = [];
     const fixedExtraRate = fullTimeExtraHourlyRate(month, base.employmentType);
+    const roundExtra = base.employmentType === "full_time" && usesMonthlyPayRounding(month);
+    const monthlyExtraPaidMinutes = roundExtra ? roundPaidMinutes(monthlyExtraMinutes) : monthlyExtraMinutes;
     const monthlyExtraBasisAmount = fixedExtraRate ?? monthlyProration?.fullSalary ?? baseAmount;
     const monthlyExtraBasisMinutes = fixedExtraRate !== null ? 60 : (monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes);
-    const extra = calculateMonthlyExtra({ baseAmount, plannedMinutes: monthlyPlannedMinutes, extraMinutes: monthlyExtraMinutes,
+    const extra = calculateMonthlyExtra({ baseAmount, plannedMinutes: monthlyPlannedMinutes, extraMinutes: monthlyExtraPaidMinutes,
       salaryBasisAmount: monthlyExtraBasisAmount, salaryBasisMinutes: monthlyExtraBasisMinutes });
     const monthlyExtraHourlyRate = extra.hourlyRate, monthlyExtraAmount = employedDates.length ? extra.amount : 0;
     if (Number.isFinite(baseAmount)) wageBreakdown.push({ code: "monthly_base", label: "약정 월급 (시간 부족 공제 없음) / Lương tháng (không trừ giờ thiếu)",
       category: "base", date: first, dayType: "work", minutes: monthlyPlannedMinutes, rate: 0, multiplier: 1, rawAmount: baseAmount, amount: baseAmount });
     if (Number.isFinite(monthlyExtraAmount)) wageBreakdown.push({ code: "monthly_net_extra", label: "월 순초과시간 추가급여 / Tiền giờ vượt ròng trong tháng",
-      category: "monthly_extra", date: last, dayType: "work", minutes: monthlyExtraMinutes, rate: monthlyExtraHourlyRate || 0, multiplier: 1,
-      rawAmount: monthlyExtraBasisMinutes > 0 && Number.isFinite(monthlyExtraBasisAmount) ? round(monthlyExtraBasisAmount * monthlyExtraMinutes / monthlyExtraBasisMinutes) : 0, amount: monthlyExtraAmount });
+      category: "monthly_extra", date: last, dayType: "work", minutes: monthlyExtraPaidMinutes, rate: monthlyExtraHourlyRate || 0, multiplier: 1,
+      rawAmount: monthlyExtraBasisMinutes > 0 && Number.isFinite(monthlyExtraBasisAmount) ? round(monthlyExtraBasisAmount * monthlyExtraPaidMinutes / monthlyExtraBasisMinutes) : 0, amount: monthlyExtraAmount });
     const attendanceUnresolved = Number(base.attendanceUnresolved || 0) + ruleIssues.length, compensationUnresolved = compensationIssues.length;
     return { ...base, baseAmount, originalBaseAmount: base.baseAmount, settlementMode: "monthly_net", statutoryAmount: 0, wageBreakdown,
       monthlyPlannedMinutes, monthlyActualMinutes, monthlyBalanceMinutes, monthlyExtraMinutes, monthlyExtraAmount, monthlyExtraHourlyRate,
+      ...(roundExtra ? { monthlyExtraPaidMinutes } : {}),
       monthlyProration, monthlyExpectedPayDate: textDate(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 5)),
       monthlyExtraBasisAmount, monthlyExtraBasisMinutes,
       monthlyExtraRateSource: fixedExtraRate !== null ? "fixed_full_time_rate"
@@ -284,20 +318,30 @@
       yearToDateOvertimeMinutes: null, annualCoverageComplete: false, sources: [] };
   }
 
-  function hourlyActualSummary(base, employeeTerms, employee, dates) {
+  function hourlyActualSummary(base, employeeTerms, employee, dates, month) {
     const paidDays = base.daily.filter(day => day.actualSeconds > 0 && day.payType === "hourly" && Number(day.rate) > 0);
     const hourlyRates = [...new Set((paidDays.length ? paidDays.map(day => Number(day.rate))
       : effectiveMonthTerms(employee, employeeTerms, dates).map(term => Number(term.rate))).filter(rate => Number.isFinite(rate) && rate > 0))];
-    const wageBreakdown = paidDays.map(day => ({ code: "hourly_actual", label: "실제 근무 시급 / Lương theo giờ thực làm", category: "base",
-      date: day.date, dayType: day.dayType, minutes: day.minutes, rate: day.rate, multiplier: 1,
-      rawAmount: day.minutes * day.rate / 60, amount: Math.round(day.minutes * day.rate / 60) }));
-    if (base.baseAmount !== null) {
-      const rounding = base.baseAmount - wageBreakdown.reduce((sum, line) => sum + line.amount, 0);
+    const roundPay = usesMonthlyPayRounding(month);
+    const payableMinutes = roundPay ? allocateHourlyPayForMonth(paidDays) : paidDays.map(day => day.minutes);
+    const wageBreakdown = paidDays.map((day, index) => {
+      const minutes = payableMinutes[index], rawAmount = minutes * day.rate / 60;
+      const label = roundPay ? "시급제 지급 적용 시간 / Giờ tính lương" : "실제 근무 시급 / Lương theo giờ thực làm";
+      return { code: "hourly_actual", label, category: "base", date: day.date, dayType: day.dayType,
+        minutes, rate: day.rate, multiplier: 1, rawAmount, amount: Math.round(rawAmount) };
+    });
+    const baseAmount = roundPay && base.baseAmount !== null
+      ? Math.round(wageBreakdown.reduce((sum, line) => sum + line.rawAmount, 0))
+      : base.baseAmount;
+    if (baseAmount !== null) {
+      const rounding = baseAmount - wageBreakdown.reduce((sum, line) => sum + line.amount, 0);
       if (rounding) wageBreakdown.push({ code: "base_rounding", label: "월 합계 VND 반올림 조정 / Điều chỉnh làm tròn tổng tháng VND", category: "base",
         date: dates.at(-1), dayType: "work", minutes: 0, rate: 0, multiplier: 1, rawAmount: rounding, amount: rounding });
     }
-    return { ...base, settlementMode: "hourly_actual", originalBaseAmount: base.baseAmount, hourlyActualMinutes: base.minutes,
-      hourlyAmount: base.baseAmount, hourlyRate: hourlyRates.length === 1 ? hourlyRates[0] : null, hourlyRates, wageBreakdown,
+    return { ...base, baseAmount, settlementMode: "hourly_actual", originalBaseAmount: base.baseAmount,
+      hourlyActualMinutes: roundPay ? Math.floor(base.actualSeconds / 60) : base.minutes,
+      ...(roundPay ? { hourlyPaidMinutes: payableMinutes.reduce((sum, minutes) => sum + minutes, 0) } : {}),
+      hourlyAmount: baseAmount, hourlyRate: hourlyRates.length === 1 ? hourlyRates[0] : null, hourlyRates, wageBreakdown,
       statutoryAmount: 0, monthlyExtraAmount: 0, monthlyExtraMinutes: 0, monthlyExtraHourlyRate: null,
       monthlyPlannedMinutes: null, monthlyActualMinutes: null, monthlyBalanceMinutes: null, scheduleDefaultUsed: false,
       plannedMinutes: 0, fullMonthPlannedMinutes: 0, paidScheduledMinutes: 0, paidLeaveDays: 0, unpaidLeaveDays: 0, holidayDays: 0, restDays: 0,
@@ -319,7 +363,7 @@
       const effectiveTerms = effectiveMonthTerms(employee, employeeTerms, dates);
       if (employee.employment_type === "part_time" && effectiveTerms.length && effectiveTerms.every(term => term.pay_type === "hourly")) {
         const freshBase = calculated.find(row => row.employee_id === base.employee_id) || base;
-        return hourlyActualSummary(freshBase, employeeTerms, employee, dates);
+        return hourlyActualSummary(freshBase, employeeTerms, employee, dates, month);
       }
       if (effectiveMonthTerms(employee, employeeTerms, dates).some(isMonthlyNet)) {
         const freshBase = calculated.find((row) => row.employee_id === base.employee_id) || base;
@@ -553,5 +597,5 @@
         yearToDateOvertimeMinutes: round(priorOt + totalOt), annualCoverageComplete: annualComplete, sources: SOURCES };
     });
   }
-  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, fullTimeExtraHourlyRate, calculateMonthlyExtra, extendSummaries });
+  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, usesMonthlyPayRounding, fullTimeExtraHourlyRate, roundPaidMinutes, allocatePaidMinutes, allocateHourlyPayForMonth, calculateMonthlyExtra, extendSummaries });
 })(typeof globalThis !== "undefined" ? globalThis : window);
