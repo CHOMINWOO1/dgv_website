@@ -67,16 +67,19 @@ try{
   assert.equal(fixtures.converted.settlementMode,'employment_segments');
   assert.equal(fixtures.normal.settlementMode,'monthly_net');
   assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').plannedMinutes,7200,'real November conversion pipeline has a 120-hour full-time period');
-  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').fullMonthPlannedMinutes,12000,'the hourly rate denominator remains the 200-hour whole month');
+  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').fullMonthPlannedMinutes,12000,'the full-month base proration denominator remains 200 hours');
+  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').extraHourlyRate,30000);
   const monthly={from:'2026-11-13',to:'2026-11-30',type:'full_time',kind:'monthly',rate:7000000,baseAmount:4200000,extraAmount:0,minutes:5639,plannedMinutes:7200,fullMonthPlannedMinutes:12000};
   const agreed={from:'2026-11-03',to:'2026-11-12',type:'part_time',kind:'agreed',baseAmount:1700000,extraAmount:0,minutes:5255};
   const forward={...fixtures.converted,baseAmount:5900000,monthlyExtraAmount:0,monthlyPlannedMinutes:7200,monthlyActualMinutes:5639,conversionSegments:[agreed,monthly],daily:[],currentEmploymentAttendance:{from:'2026-11-13',to:'2026-11-30',type:'full_time',minutes:5639,workedDays:11,previous:[{from:'2026-11-03',to:'2026-11-12',type:'part_time',minutes:5255,workedDays:9}]}};
-  await render(forward);
+  const fixedForward={...forward,conversionSegments:[agreed,{...monthly,extraHourlyRate:30000}]};
+  await render(fixedForward);
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),1);
   assert.equal(await page.getByTestId('conversion-period-plan').count(),1,'probation agreement is not an invented monthly comparison');
   assert.equal(await text('plan'),'120h 0m');assert.equal(await text('actual'),'93h 59m');
   assert.match(await text('balance'),/[−-]26h 1m/);assert.equal(await text('extra'),'0h 0m');
-  assert.equal(await numeric('hourly-rate'),35000);assert.equal(await numeric('extra-amount'),0);
+  assert.equal(await numeric('hourly-rate'),30000);assert.equal(await numeric('extra-amount'),0);
+  assert.match(await page.locator('#conversionMonthlyTimeSummary').innerText(),/고정 초과 시급/);
   assert.match(await page.locator('#conversionMonthlyTimeSummary').innerText(),/2026-11-13.*2026-11-30/s);
   assert.match(await page.locator('#employmentConversionSummary').innerText(),/1\.700\.000.*4\.200\.000/s,'prior settlement and current base salary remain visible');
   assert.match(await page.locator('#currentEmploymentAttendanceSummary').innerText(),/93h 59m.*11일/s);
@@ -94,8 +97,8 @@ try{
   assert.match(roundingText,/일별 근무표 합계[^\n]*93h 59m/);
   assert.match(roundingText,/초 단위 근무를 합산/,'rounding difference is explained without changing any financial result');
   assert.match(await page.locator('#currentEmploymentAttendanceSummary').innerText(),/93h 59m/,'current attendance stays consistent with per-day displayed minutes');
-  await render({...forward,daily:[{date:'2026-11-13',minutes:7199}],conversionSegments:[{...monthly,minutes:7204,extraAmount:2333}]});
-  assert.equal(await text('extra'),'0h 4m');assert.equal(await numeric('extra-amount'),2333,'extra minutes and amount continue using the same saved settlement basis');
+  await render({...fixedForward,daily:[{date:'2026-11-13',minutes:7199}],conversionSegments:[{...monthly,extraHourlyRate:30000,minutes:7204,extraAmount:2000}]});
+  assert.equal(await text('extra'),'0h 4m');assert.equal(await numeric('extra-amount'),2000,'four minutes at the fixed 30k rate pay 2k');
   assert.match(await page.locator('#conversionMonthlyTimeSummary').innerText(),/119h 59m.*초 단위/s);
 
   const priorMonthly={...monthly,from:'2026-11-01',to:'2026-11-12',baseAmount:2800000,minutes:5100,plannedMinutes:4800,extraAmount:175000};
@@ -142,7 +145,7 @@ try{
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),0);
   assert.equal(await page.locator('#monthlyTimeSummary').count(),1);
   assert.equal(await page.getByTestId('month-plan').innerText(),'200h 0m');
-  assert.equal(Number((await page.getByTestId('month-hourly-rate').innerText()).replace(/[^\d]/g,'')),37500);
+  assert.equal(Number((await page.getByTestId('month-hourly-rate').innerText()).replace(/[^\d]/g,'')),30000);
   assert.match(await page.getByTestId('month-pay-date').innerText(),/2026-12-05/);
 
   if(process.env.PAYROLL_CONVERSION_SCREENSHOT){
@@ -157,5 +160,5 @@ try{
   assert.deepEqual(await page.evaluate(()=>__payrollTest.calls.filter(call=>call.operation&&call.operation!=='select')),[],'no table writes occur');
   assert.deepEqual(await page.evaluate(()=>__payrollTest.rpcs),[],'read-only summaries trigger no RPC or payment action');
   assert.deepEqual(unexpectedRequests,[]);assert.deepEqual(errors,[]);
-  console.log('Payroll conversion monthly summary passed: forward/reverse periods, full-month rate denominator, extra pay, multiple rates, finalized/legacy snapshot isolation, agreed/invalid basis, ordinary monthly cards, history, repeated rendering, mobile layout and zero data/network writes.');
+  console.log('Payroll conversion monthly summary passed: forward/reverse periods, fixed and legacy rates, extra pay, multiple rates, finalized/legacy snapshot isolation, agreed/invalid basis, ordinary monthly cards, history, repeated rendering, mobile layout and zero data/network writes.');
 }finally{await context.close();await browser.close();}
