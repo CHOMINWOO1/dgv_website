@@ -17,4 +17,22 @@ const early=calculate({...input,today:'2026-11-13'});assert.equal(early.baseAmou
 const begin=calculate({...input,employees:[{...employee,hire_date:'2026-11-01'}],terms:[{...monthly,effective_from:'2026-11-01'}],conversions:[{...conversion,effective_from:'2026-11-01',prior_salary_amount:0}]});assert.equal(begin.baseAmount,7000000);assert.equal(begin.conversionSegments.length,1);
 const next=calculate({...input,month:'2026-12',today:'2027-01-01'});assert.equal(next.settlementMode,'monthly_net');assert.equal(next.baseAmount,7000000);
 assert.equal(result.wageBreakdown.filter(r=>r.category==='base').reduce((n,r)=>n+r.amount,0),result.baseAmount);
+
+const records=[];
+for(let date=13;date<=30;date++){
+  const day='2026-11-'+String(date).padStart(2,'0');
+  if(new Date(day+'T00:00:00Z').getUTCDay()===0)continue;
+  records.push({employee_id:'e',occurred_at:day+'T10:00:00',punch_type:'in'});
+  records.push({employee_id:'e',occurred_at:day+(date===13?'T20:45:00':'T20:00:00'),punch_type:'out'});
+}
+const fixed=calculate({...input,records});
+const fixedSegment=fixed.conversionSegments[1];
+assert.equal(fixedSegment.minutes-fixedSegment.plannedMinutes,45);
+assert.equal(fixedSegment.extraHourlyRate,30000);
+assert.equal(fixedSegment.baseAmount,4200000);
+assert.equal(fixedSegment.extraAmount,22500);
+assert.equal(fixed.monthlyExtraAmount,22500);
+assert.equal(fixed.conversionSegments[0].extraHourlyRate,undefined);
+assert.equal(fixed.wageBreakdown.find(row=>row.code==='employment_segment_extra').amount,22500);
+
 console.log('Employment conversion calculation: agreed probation, automatic hourly, both directions, repeated changes, historical type, first-day conversion, future pending, no mutation and period totals passed.');
