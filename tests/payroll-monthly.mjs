@@ -86,6 +86,13 @@ for (const [secondEnd, actualExtra, paidExtra] of [["20:09", 19, 0], ["20:10", 2
   assert.equal(report.wageBreakdown.find((line) => line.code === "monthly_net_extra").minutes, paidExtra);
   assert.equal(report.baseAmount, 7000000);
 }
+report = calculate({ month: "2026-11", today: "2026-12-01",
+  records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:30" }, "2026-11-03": { end: "19:49" } } }),
+});
+assert.equal(report.monthlyBalanceMinutes, 19);
+assert.equal(report.monthlyExtraPaidMinutes, 0, "short hours offset overtime before the monthly rounding threshold");
+assert.equal(report.baseAmount, 7000000);
+assert.equal(report.monthlyExtraAmount, 0);
 
 // Today's +1 hour is offset against tomorrow's -2 hours across the entire month.
 report = calculate({ records: fullRecords({ changes: { "2026-10-01": { end: "21:00" }, "2026-10-02": { end: "18:00" } } }) });
