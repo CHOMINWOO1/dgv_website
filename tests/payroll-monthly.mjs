@@ -9,7 +9,7 @@ const context = { console, Date, Map, Set, Object, Array, Number, String, Boolea
 context.globalThis = context;
 for (const file of ["payroll-core.js", "payroll-rules.js"]) vm.runInNewContext(await readFile(path.join(root, "assets", file), "utf8"), context);
 const core = context.DGV_PAYROLL_CORE, rules = context.DGV_PAYROLL_RULES;
-const employee = { id: "monthly-test", device_user_id: "test-monthly", name: "Synthetic monthly employee", active: true };
+const employee = { id: "monthly-test", device_user_id: "test-monthly", name: "Synthetic monthly employee", active: true, employment_type: "full_time" };
 const term = { employee_id: employee.id, effective_from: "2026-01-01", pay_type: "monthly", rate: 7000000,
   monthly_settlement: "monthly_net", monthly_extra_hourly_rate: null, weekly_rest_day: 0,
   shift_start: "10:00", shift_end: "20:00", break_start: "12:00", break_end: "14:00" };
@@ -48,10 +48,25 @@ assert.equal(report.daily.length, 31);
 report = calculate({ month: "2026-11", records: fullRecords({ month: "2026-11" }), today: "2026-12-01" });
 assert.equal(report.monthlyPlannedMinutes, 200 * 60);
 assert.equal(report.monthlyActualMinutes, 200 * 60);
-assert.equal(report.monthlyExtraHourlyRate, 35000);
+assert.equal(report.monthlyExtraHourlyRate, 30000);
+assert.equal(report.monthlyExtraRateSource, "fixed_full_time_rate");
 assert.equal(report.unresolved, 0);
 report = calculate({ month: "2026-11", records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:30" } } }), today: "2026-12-01" });
-assert.equal(report.monthlyExtraAmount, 17500, "the same salary uses November's 200-hour basis for the actual selected month");
+assert.equal(report.monthlyExtraAmount, 15000, "November pays fixed 30k/hour on the month's positive net minutes");
+assert.equal(report.baseAmount, 7000000);
+assert.equal(report.monthlyExtraBasisAmount, 30000);
+assert.equal(report.monthlyExtraBasisMinutes, 60);
+const novemberExtraLine = report.wageBreakdown.find((row) => row.code === "monthly_net_extra");
+assert.equal(novemberExtraLine.rate, 30000);
+assert.equal(novemberExtraLine.rawAmount, 15000);
+assert.equal(novemberExtraLine.amount, 15000);
+assert.deepEqual(plain(rules.calculateMonthlyExtra({
+  baseAmount: 8000000, plannedMinutes: 200 * 60, extraMinutes: 1, salaryBasisAmount: 30000, salaryBasisMinutes: 60,
+})), { hourlyRate: 30000, amount: 500 }, "reviewed base and plan do not change the fixed rate");
+assert.equal(rules.fullTimeExtraHourlyRate("2026-10", "full_time"), null);
+assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "full_time"), 30000);
+assert.equal(rules.fullTimeExtraHourlyRate("2026-12", "full_time"), 30000);
+assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "part_time"), null);
 
 // Today's +1 hour is offset against tomorrow's -2 hours across the entire month.
 report = calculate({ records: fullRecords({ changes: { "2026-10-01": { end: "21:00" }, "2026-10-02": { end: "18:00" } } }) });
@@ -328,4 +343,4 @@ assert.equal(JSON.stringify(frozenSnapshot), saved);
 assert.equal(frozenSnapshot.monthlyExtraAmount, 16204);
 assert.equal(frozenSnapshot.monthlyExtraHourlyRate, 7000000 / 216);
 assert.equal(frozenSnapshot.calculationVersion, 3);
-console.log("Monthly net settlement passed: real calendar, signed offsets, salary-derived extra rate, whole minutes, overrides, missing data, employment, overnight and immutable snapshots.");
+console.log("Monthly net settlement passed: real calendar, signed offsets, historical and fixed extra rates, whole minutes, overrides, missing data, employment, overnight and immutable snapshots.");
