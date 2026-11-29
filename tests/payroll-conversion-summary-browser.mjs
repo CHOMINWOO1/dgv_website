@@ -72,7 +72,7 @@ try{
   const monthly={from:'2026-11-13',to:'2026-11-30',type:'full_time',kind:'monthly',rate:7000000,baseAmount:4200000,extraAmount:0,minutes:5639,plannedMinutes:7200,fullMonthPlannedMinutes:12000};
   const agreed={from:'2026-11-03',to:'2026-11-12',type:'part_time',kind:'agreed',baseAmount:1700000,extraAmount:0,minutes:5255};
   const forward={...fixtures.converted,baseAmount:5900000,monthlyExtraAmount:0,monthlyPlannedMinutes:7200,monthlyActualMinutes:5639,conversionSegments:[agreed,monthly],daily:[],currentEmploymentAttendance:{from:'2026-11-13',to:'2026-11-30',type:'full_time',minutes:5639,workedDays:11,previous:[{from:'2026-11-03',to:'2026-11-12',type:'part_time',minutes:5255,workedDays:9}]}};
-  const fixedForward={...forward,conversionSegments:[agreed,{...monthly,extraHourlyRate:30000}]};
+  const fixedForward={...forward,conversionSegments:[agreed,{...monthly,extraHourlyRate:30000,extraPaidMinutes:0}]};
   await render(fixedForward);
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),1);
   assert.equal(await page.getByTestId('conversion-period-plan').count(),1,'probation agreement is not an invented monthly comparison');
@@ -97,8 +97,11 @@ try{
   assert.match(roundingText,/일별 근무표 합계[^\n]*93h 59m/);
   assert.match(roundingText,/초 단위 근무를 합산/,'rounding difference is explained without changing any financial result');
   assert.match(await page.locator('#currentEmploymentAttendanceSummary').innerText(),/93h 59m/,'current attendance stays consistent with per-day displayed minutes');
-  await render({...fixedForward,daily:[{date:'2026-11-13',minutes:7199}],conversionSegments:[{...monthly,extraHourlyRate:30000,minutes:7204,extraAmount:2000}]});
-  assert.equal(await text('extra'),'0h 4m');assert.equal(await numeric('extra-amount'),2000,'four minutes at the fixed 30k rate pay 2k');
+  await render({...fixedForward,daily:[{date:'2026-11-13',minutes:7199}],conversionSegments:[{...monthly,extraHourlyRate:30000,minutes:7204,extraPaidMinutes:0,extraAmount:0}]});
+  assert.equal(await text('actual'),'120h 4m');
+  assert.match(await text('balance'),/\+?0h 4m/);
+  assert.equal(await text('extra'),'0h 0m');
+  assert.equal(await numeric('extra-amount'),0,'four actual minutes are below the paid rounding threshold');
   assert.match(await page.locator('#conversionMonthlyTimeSummary').innerText(),/119h 59m.*초 단위/s);
 
   const priorMonthly={...monthly,from:'2026-11-01',to:'2026-11-12',baseAmount:2800000,minutes:5100,plannedMinutes:4800,extraAmount:175000};
@@ -126,6 +129,13 @@ try{
   assert.equal(await page.getByTestId('conversion-period-plan').count(),1);assert.equal(await text('actual'),'100h 0m');assert.equal(await numeric('hourly-rate'),35000,'snapshot rates never borrow newer live terms');
   assert.doesNotMatch(await page.locator('#conversionMonthlyTimeSummary').innerText(),/166h 39m|70[.,]000/);
   assert.match(await page.locator('#currentEmploymentAttendanceSummary').innerText(),/확정 당시 고용기간.*100h 0m/s);
+  const previousFixedSnapshot={
+    ...snapshot,monthlyActualMinutes:7204,monthlyExtraAmount:2000,
+    conversionSegments:[agreed,{...monthly,extraHourlyRate:30000,minutes:7204,extraAmount:2000}],
+  };
+  await render(changedLive,{...run,allowances:2000,total:5902000,snapshot:previousFixedSnapshot});
+  assert.equal(await text('extra'),'0h 4m');
+  assert.equal(await numeric('extra-amount'),2000,'the older finalized fixed-rate calculation stays saved per minute');
   const legacySnapshot={...fixtures.normal,employee_id:forward.employee_id};
   await render(changedLive,{...run,snapshot:legacySnapshot});
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),0,'legacy snapshot with no conversion data must not borrow live segments');
