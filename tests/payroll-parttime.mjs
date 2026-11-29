@@ -116,6 +116,42 @@ report = calculate({ ...november, records: [
 assert.equal(report.actualSeconds, 1200);
 assert.equal(report.baseAmount, null, "rounded pay does not bypass an attendance blocker");
 
+// A current open shift allows only a completed-work estimate, never final pay.
+const completedNovember = [
+  ...pair("08:00:00", "08:09:59", nov2),
+  ...pair("08:00:00", "08:10:01", nov3),
+];
+const novemberOpen = [...completedNovember, punch(`${nov3}T09:00:00`, "in")];
+report = calculate({ ...november, today: nov3, records: novemberOpen });
+assert.equal(report.actualSeconds, 1200);
+assert.equal(report.hourlyPaidMinutes, 30);
+assert.equal(report.hourlyCompletedShiftEstimate, 20000);
+assert.equal(report.baseAmount, null);
+assert.equal(report.hourlyAmount, null);
+assert.ok(report.unresolved > 0);
+assert.equal(report.daily.find((row) => row.date === nov3).attendanceStatus, "in_progress");
+
+report = calculate({ ...november, today: nov3, records: [...novemberOpen, punch(`${nov3}T09:01:00`, "out")] });
+assert.equal(report.actualSeconds, 1260);
+assert.equal(report.hourlyPaidMinutes, 30);
+assert.equal(report.baseAmount, 20000, "closing the short shift keeps the same monthly rounded amount");
+assert.equal(report.hourlyCompletedShiftEstimate, undefined);
+
+report = calculate({ ...november, today: "2026-11-04", records: novemberOpen });
+assert.equal(report.baseAmount, null);
+assert.equal(report.hourlyCompletedShiftEstimate, undefined, "a previous day's missing clock-out is not an active-shift estimate");
+
+report = calculate({ ...november, today: nov3, records: [punch(`${nov3}T09:00:00`, "in")] });
+assert.equal(report.hourlyCompletedShiftEstimate, undefined, "an open shift alone has no completed pay to estimate");
+
+report = calculate({ ...november, today: nov3, terms: [{ ...term, rate: 0 }], records: novemberOpen });
+assert.equal(report.baseAmount, null);
+assert.equal(report.hourlyCompletedShiftEstimate, undefined, "an invalid wage rate does not become an estimate");
+
+report = calculate({ ...november, today: nov3, records: [punch("2026-11-01T08:00:00", "in"), ...novemberOpen] });
+assert.equal(report.baseAmount, null);
+assert.equal(report.hourlyCompletedShiftEstimate, undefined, "an unresolved earlier shift still blocks the estimate");
+
 // Unfinished or contradictory records preserve proven time but cannot finalize an amount.
 report = calculate({ today: date, records: [...pair("08:00:00", "10:00:00"), punch(`${date}T12:30:00`, "in")] });
 assert.equal(report.minutes, 120);
