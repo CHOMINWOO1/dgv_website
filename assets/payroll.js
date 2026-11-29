@@ -149,10 +149,49 @@
     }
     throw new Error("다른 작업으로 자료가 변경되고 있습니다. 잠시 후 새로고침해 주세요. / Dữ liệu đang thay đổi, vui lòng tải lại.");
   }
+  function estimatedPay(row) {
+    if (row.baseAmount == null) return row.hourlyCompletedShiftEstimate ?? null;
+    return Number(row.baseAmount) + Number(row.statutoryAmount || 0) + Number(row.monthlyExtraAmount || 0);
+  }
+
+  function ledgerWorkTime(row) {
+    const attendance = window.DGV_PAYROLL_CONVERSIONS?.currentAttendance(row);
+    if (attendance) {
+      const segments = (row.conversionSegments || []).filter((segment) =>
+        segment.type === "full_time" && segment.kind === "monthly" &&
+        segment.from >= attendance.from && segment.to <= attendance.to);
+      const periodPay = segments.length ? segments.reduce((sum, segment) => ({
+        actual:sum.actual + segment.minutes,
+        planned:sum.planned + segment.plannedMinutes,
+        extra:sum.extra + segment.extraAmount
+      }), {actual:0,planned:0,extra:0}) : null;
+      const period = periodPay
+        ? `<span class="muted" data-testid="ledger-conversion-period-pay">구간 기준 / Chuẩn giai đoạn ${hours(periodPay.planned)}<br />${periodPay.actual < periodPay.planned ? "−" : "+"}${hours(periodPay.actual - periodPay.planned)} · 추가 / Thêm ${money(periodPay.extra)} VND</span>`
+        : "";
+      return `<strong data-testid="ledger-current-employment-minutes">${hours(attendance.minutes)}</strong><span class="muted">${attendance.workedDays}일 / ngày<br />${esc(DGV_PAYROLL_CONVERSIONS.attendanceLabel(attendance))}</span>${period}`;
+    }
+    if (row.settlementMode === "monthly_net") {
+      return `<strong>${hours(row.monthlyActualMinutes)}</strong><span class="muted">월 기준 / Chuẩn ${hours(row.monthlyPlannedMinutes)}<br />${Number(row.monthlyBalanceMinutes)<0?"−":"+"}${hours(row.monthlyBalanceMinutes)} · 추가 / Thêm ${money(row.monthlyExtraAmount)} VND</span>`;
+    }
+    return `${hours(row.hourlyActualMinutes ?? row.minutes)}<span class="muted">${row.workedDays}일 / ngày</span>`;
+  }
+
+  function ledgerConversionPay(shown) {
+    const totals = new Map();
+    for (const segment of shown.conversionSegments || []) {
+      const type = segment.type;
+      totals.set(type, (totals.get(type) || 0) + Number(segment.baseAmount || 0) + Number(segment.extraAmount || 0));
+    }
+    if (!totals.size) return "";
+    const parts = [...totals].map(([type, amount]) =>
+      `${type === "part_time" ? "파트타임 / Bán thời gian" : "정규직 / Toàn thời gian"} ${money(amount)} VND`);
+    return `<span class="muted" data-testid="ledger-conversion-pay-breakdown">${parts.join("<br />")}</span>`;
+  }
+
   function renderLedger() {
     if (!state.loaded) return;
     const visible = filtered();
-    const calculatedTotal=row=>{const run=runFor(row.employee_id);return run?totalFor(run):row.baseAmount==null?null:row.baseAmount+(row.statutoryAmount||0)+(row.monthlyExtraAmount||0);};
+    const calculatedTotal=row=>{const run=runFor(row.employee_id);return run?totalFor(run):estimatedPay(row);};
     const calculated = visible.reduce((sum,row) => sum + (calculatedTotal(row)??0),0);
     const paid = visible.reduce((sum,row) => sum + paidForEmployee(row.employee_id),0);
     const outstanding=visible.reduce((sum,row)=>{const total=calculatedTotal(row);return sum+(total==null?0:Math.max(0,total-paidForEmployee(row.employee_id)));},0);
@@ -162,13 +201,17 @@
       const run = runFor(row.employee_id), paid = paidForEmployee(row.employee_id), review = row.unresolved || row.baseAmount == null;
       const received=state.records.filter(record=>record.employee_id===row.employee_id&&record.occurred_at.startsWith($("month").value)).length;
       const reviewed=(state.reviews||[]).some((item)=>item.employee_id===row.employee_id&&Number(item.source_revision)===state.revision);
-      const shown=row;
-      const attendance=window.DGV_PAYROLL_CONVERSIONS?.currentAttendance(shown);
-      const estimatedTotal=row.baseAmount==null?null:row.baseAmount+(row.statutoryAmount||0)+(row.monthlyExtraAmount||0);
-      const balanceCell=run?money(totalFor(run)-paid):estimatedTotal!=null?`${money(estimatedTotal-paid)}<span class="muted">예상 잔액 / Còn lại dự kiến</span>`:"—";
-      const timeCell=(attendance?`<strong data-testid="ledger-current-employment-minutes">${hours(attendance.minutes)}</strong><span class="muted">${attendance.workedDays}일 / ngày<br />${esc(DGV_PAYROLL_CONVERSIONS.attendanceLabel(attendance))}</span>`:shown.settlementMode==="monthly_net"?`<strong>${hours(shown.monthlyActualMinutes)}</strong><span class="muted">월 기준 / Chuẩn ${hours(shown.monthlyPlannedMinutes)}<br />${Number(shown.monthlyBalanceMinutes)<0?"−":"+"}${hours(shown.monthlyBalanceMinutes)} · 추가 / Thêm ${money(shown.monthlyExtraAmount)} VND</span>`:`${hours(shown.minutes)}<span class="muted">${shown.workedDays}일 / ngày</span>`)+(received?`<span class="badge ${row.attendanceUnresolved?"warn":"neutral"}">출퇴근 원본 ${received}건 / ${received} lần chấm công</span>`:"");
-      const status = run ? (paid>totalFor(run)?"초과 지급 / Trả dư":paid === totalFor(run) ? "지급 완료 / Đã trả" : paid ? "일부 지급 / Trả một phần" : "급여 확정 / Đã chốt") : paid?"선지급 · 미확정 / Tạm ứng, chưa chốt":review ? (row.monthlyPendingDays>0&&row.unresolved===1?"월 집계 중 / Đang tổng hợp tháng":"정산 확인 필요 / Cần kiểm tra lương") : reviewed?"검토 완료 / Đã duyệt":"계산 완료 / Đã tính";
-      return `<tr><td><strong>${esc(row.name)}</strong><span class="muted">ID ${esc(row.device_user_id)}</span></td><td>${timeCell}</td><td>${money(run?totalFor(run):estimatedTotal)}<span class="muted">${run?"확정 / Đã chốt":"계산 급여 / Lương dự kiến"}</span></td><td>${money(paid)}</td><td>${balanceCell}</td><td><span class="badge ${!run&&review?"warn":!run?"neutral":""}">${status}</span></td><td><button class="quiet" data-employee="${esc(row.employee_id)}">급여 상세 / Chi tiết</button><button class="quiet" data-staff-id="${esc(row.employee_id)}" data-staff-action="pay">지급·서명 / Trả &amp; ký</button></td></tr>`;
+      const shown = run?.snapshot ?? row;
+      const estimate = estimatedPay(row);
+      const completedOnly = !run && row.hourlyCompletedShiftEstimate != null;
+      const conversionPay = ledgerConversionPay(shown);
+      const amountLabel = conversionPay
+        ? (run ? "급여월 합계 · 확정 / Tổng tháng đã chốt" : "급여월 합계 · 예상 / Tổng tháng dự kiến")
+        : (run ? "확정 / Đã chốt" : completedOnly ? "완료 근무 예상 / Dự kiến theo ca đã hoàn tất" : "계산 급여 / Lương dự kiến");
+      const balanceCell=run?money(totalFor(run)-paid):estimate!=null?`${money(estimate-paid)}<span class="muted">예상 잔액 / Còn lại dự kiến</span>`:"—";
+      const timeCell=ledgerWorkTime(row)+(received?`<span class="badge ${row.attendanceUnresolved?"warn":"neutral"}">출퇴근 원본 ${received}건 / ${received} lần chấm công</span>`:"");
+      const status = run ? (paid>totalFor(run)?"초과 지급 / Trả dư":paid === totalFor(run) ? "지급 완료 / Đã trả" : paid ? "일부 지급 / Trả một phần" : "급여 확정 / Đã chốt") : completedOnly?"퇴근 대기 · 미확정 / Chờ giờ ra, chưa chốt":paid?"선지급 · 미확정 / Tạm ứng, chưa chốt":review ? (row.monthlyPendingDays>0&&row.unresolved===1?"월 집계 중 / Đang tổng hợp tháng":"정산 확인 필요 / Cần kiểm tra lương") : reviewed?"검토 완료 / Đã duyệt":"계산 완료 / Đã tính";
+      return `<tr><td><strong>${esc(row.name)}</strong><span class="muted">ID ${esc(row.device_user_id)}</span></td><td>${timeCell}</td><td>${money(run?totalFor(run):estimate)}<span class="muted">${amountLabel}</span>${conversionPay}</td><td>${money(paid)}</td><td>${balanceCell}</td><td><span class="badge ${!run&&review?"warn":!run?"neutral":""}">${status}</span></td><td><button class="quiet" data-employee="${esc(row.employee_id)}">급여 상세 / Chi tiết</button><button class="quiet" data-staff-id="${esc(row.employee_id)}" data-staff-action="pay">지급·서명 / Trả &amp; ký</button></td></tr>`;
     }).join("") : '<tr><td colspan="7" class="empty">엑셀을 가져오거나 직원을 등록해 주세요.<br />Nhập tệp Excel hoặc thêm nhân viên để bắt đầu.</td></tr>';
   }
   function render() {
@@ -416,7 +459,7 @@
   setInterval(checkForUpdates,30000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkForUpdates();});
   window.addEventListener("focus",()=>void checkForUpdates());
-  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,paymentMatches,paymentsFor,paidForEmployee};
+  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,estimatedPay,paymentMatches,paymentsFor,paidForEmployee};
   const startPayroll=async()=>{try{await QRStaff.requireLogin({roles:["admin"],preferredRole:"admin"});await DGV.requireAuth({roles:["admin"]});$("payrollApp").hidden=false;await task(load);}catch(error){$("pageError").textContent=messageOf(error);$("pageError").hidden=false;}};
   // Register advanced UI/report modules before even a cached session can load
   // the ledger; otherwise fast responses can skip their data and rendering.
