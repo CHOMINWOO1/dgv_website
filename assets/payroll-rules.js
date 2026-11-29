@@ -330,15 +330,20 @@
       return { code: "hourly_actual", label, category: "base", date: day.date, dayType: day.dayType,
         minutes, rate: day.rate, multiplier: 1, rawAmount, amount: Math.round(rawAmount) };
     });
-    const baseAmount = roundPay && base.baseAmount !== null
-      ? Math.round(wageBreakdown.reduce((sum, line) => sum + line.rawAmount, 0))
-      : base.baseAmount;
-    if (baseAmount !== null) {
-      const rounding = baseAmount - wageBreakdown.reduce((sum, line) => sum + line.amount, 0);
+    const completedAmount = Math.round(wageBreakdown.reduce((sum, line) => sum + line.rawAmount, 0));
+    const baseAmount = roundPay && base.baseAmount !== null ? completedAmount : base.baseAmount;
+    const openDays = base.daily.filter(day => day.isOpen && day.issueCodes.length === 1 && day.issueCodes[0] === "open");
+    const openOnly = baseAmount === null && paidDays.length > 0 &&
+      openDays.length > 0 && base.unresolved === openDays.length;
+    const hourlyCompletedShiftEstimate = openOnly ? completedAmount : null;
+    const displayedAmount = baseAmount ?? hourlyCompletedShiftEstimate;
+    if (displayedAmount !== null) {
+      const rounding = displayedAmount - wageBreakdown.reduce((sum, line) => sum + line.amount, 0);
       if (rounding) wageBreakdown.push({ code: "base_rounding", label: "월 합계 VND 반올림 조정 / Điều chỉnh làm tròn tổng tháng VND", category: "base",
         date: dates.at(-1), dayType: "work", minutes: 0, rate: 0, multiplier: 1, rawAmount: rounding, amount: rounding });
     }
     return { ...base, baseAmount, settlementMode: "hourly_actual", originalBaseAmount: base.baseAmount,
+      ...(hourlyCompletedShiftEstimate === null ? {} : { hourlyCompletedShiftEstimate }),
       hourlyActualMinutes: roundPay ? Math.floor(base.actualSeconds / 60) : base.minutes,
       ...(roundPay ? { hourlyPaidMinutes: payableMinutes.reduce((sum, minutes) => sum + minutes, 0) } : {}),
       hourlyAmount: baseAmount, hourlyRate: hourlyRates.length === 1 ? hourlyRates[0] : null, hourlyRates, wageBreakdown,
