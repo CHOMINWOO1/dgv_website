@@ -2,7 +2,7 @@
   "use strict";
   const KINDS = Object.freeze(["ledger", "attendance", "parttime", "cash", "bank", "outstanding", "tax"]);
   const names = { ledger:"Bang_luong", attendance:"Cham_cong", parttime:"Ban_thoi_gian", cash:"Tien_mat", bank:"Chuyen_khoan", outstanding:"Con_phai_tra", tax:"Ho_so_luong" };
-  const monthlyHeadings=["Cách tính / 정산방식","Phút chuẩn tháng / 월 기준분","Phút thực tế tháng / 월 실제분","Chênh lệch ròng / 월 순차이분","Phút vượt dương / 월 양수초과분","Đơn giá giờ tự tính / 자동 계산 시급","Tiền vượt tháng / 월 초과수당","Lịch mặc định / 기본근무표 사용"];
+  const monthlyHeadings=["Cách tính / 정산방식","Phút chuẩn tháng / 월 기준분","Phút thực tế tháng / 월 실제분","Chênh lệch ròng / 월 순차이분","Phút vượt dương / 월 양수초과분","Đơn giá vượt giờ / 초과수당 시급","Tiền vượt tháng / 월 초과수당","Lịch mặc định / 기본근무표 사용"];
   const monthlyNote="Khi chốt lương, phần vượt tháng nằm trong tổng phụ cấp; không cộng thêm lần nữa. Số phút là toàn tháng, không phải tổng riêng của khoảng ngày lọc. / 월 초과수당은 확정 시 수당 합계에 포함됩니다. 시간은 선택기간이 아닌 해당 월 전체 기준입니다.";
   const headings = {
     ledger:["ID", "Nhân viên / 직원", "Kỳ lương / 급여월", "Trạng thái / 상태", "Cơ bản / 기본급", "Phụ cấp / 추가수당", "Khấu trừ / 공제", "Đã chốt ban đầu / 최초 확정", "Điều chỉnh / 정정", "Phải trả / 확정급여", "Đã trả ròng / 순지급", "Còn phải trả / 미지급", "Phút làm / 근무분", "Ngày làm / 근무일", "Cần kiểm tra / 확인 필요"],
@@ -204,7 +204,7 @@
     const monthly=()=>sheet("Đối chiếu tháng",title+" · Đối chiếu giờ toàn tháng / 월간 근무 정산",["ID","Nhân viên / 직원","Kỳ lương / 급여월",...monthlyHeadings,"Nguồn / 기준","Ngày trả dự kiến / 예정 지급일"],monthlyRows.map(row=>[row.device_user_id,row.name,row.month,...monthlyValues(row.snapshot),row.run?"Bản đã chốt / 확정 당시":"Chưa chốt / 미확정",dateCell(row.snapshot.monthlyExpectedPayDate)]),[14,26,18,30,24,24,24,24,27,26,26,26,27],[monthlyNote]);
     const prorationRows=monthlyRows.filter(row=>row.snapshot.monthlyProration?.applied);
     const proration=()=>sheet("Lương theo kỳ",title+" · Lương theo thời gian làm việc / 재직기간 비례 급여",
-      ["ID","Nhân viên / 직원","Kỳ lương / 급여월","Lý do / 계산 구분","Ngày vào / 입사일","Ngày nghỉ / 퇴사일","Từ ngày / 적용 시작일","Đến ngày (bao gồm) / 적용 종료일(포함)","Lương cả tháng / 약정 월급","Phút chuẩn cả tháng / 전체 월 기준분","Phút chuẩn trong kỳ / 재직기간 기준분","Tỷ lệ % / 적용 비율 %","Lương cơ bản kỳ này / 당월 기본급","Đơn giá giờ tự tính / 자동 계산 시급","Ngày trả dự kiến / 예정 지급일"],
+      ["ID","Nhân viên / 직원","Kỳ lương / 급여월","Lý do / 계산 구분","Ngày vào / 입사일","Ngày nghỉ / 퇴사일","Từ ngày / 적용 시작일","Đến ngày (bao gồm) / 적용 종료일(포함)","Lương cả tháng / 약정 월급","Phút chuẩn cả tháng / 전체 월 기준분","Phút chuẩn trong kỳ / 재직기간 기준분","Tỷ lệ % / 적용 비율 %","Lương cơ bản kỳ này / 당월 기본급","Đơn giá vượt giờ / 초과수당 시급","Ngày trả dự kiến / 예정 지급일"],
       prorationRows.map(row=>{
         const p=row.snapshot.monthlyProration,first=row.month+"-01",last=new Date(Date.UTC(Number(row.month.slice(0,4)),Number(row.month.slice(5,7)),0)).toISOString().slice(0,10);
         // Old finalized hire snapshots lack period dates. Derive their displayed
@@ -213,7 +213,7 @@
         const reason=p.reason==="termination_date"?"Nghỉ việc / 퇴사월":p.reason==="employment_period"?"Vào và nghỉ trong tháng / 입·퇴사월":"Vào làm / 입사월";
         return [row.device_user_id,row.name,row.month,reason,dateCell(p.hireDate),dateCell(p.terminationDate),dateCell(from),dateCell(to),number(p.fullSalary,"full monthly salary"),number(p.fullPlannedMinutes,"full planned minutes"),number(p.activePlannedMinutes,"active planned minutes"),Math.round(number(p.ratio,"employment proration ratio")*10000)/100,number(p.baseAmount,"prorated base amount"),displayedRate(row.snapshot.monthlyExtraHourlyRate),dateCell(row.snapshot.monthlyExpectedPayDate)];
       }),[14,26,18,35,23,23,23,31,26,27,27,24,28,27,27],
-      ["Lương theo kỳ = lương cả tháng × phút chuẩn trong thời gian làm việc ÷ phút chuẩn cả tháng. Bao gồm ngày nghỉ việc; đơn giá vượt giờ vẫn dùng lương và giờ chuẩn cả tháng. / 재직기간 기본급은 퇴사일을 포함한 재직기간 기준시간 비율로 계산하며, 초과 시급은 전체 월 약정급여·기준시간으로 계산합니다. 원본 확정금액은 변경하지 않습니다. / Giữ nguyên số tiền đã chốt."]);
+      ["Lương theo kỳ = lương cả tháng × phút chuẩn trong thời gian làm việc ÷ phút chuẩn cả tháng. Bao gồm ngày nghỉ việc; đơn giá vượt giờ theo kỳ lương. / 재직기간 기본급은 퇴사일을 포함한 재직기간 기준시간 비율로 계산하며, 초과 시급은 해당 급여월의 적용 단가를 표시합니다. 원본 확정금액은 변경하지 않습니다. / Giữ nguyên số tiền đã chốt."]);
     const selectedPayments=selectedRows.filter(row=>kind!=="parttime"||row.parttime).map(row=>({...row,payments:row.payments.filter(item=>inRange(item.payment.paid_on)&&(!["cash","bank"].includes(kind)||item.payment.method===kind))}));
     const payments=()=>sheet(kind==="cash"?"Tiền mặt":kind==="bank"?"Chuyển khoản":kind==="parttime"?"Bán thời gian":"Thanh toán",title+" · Thanh toán / 지급내역",headings.payment,paymentBody(data,selectedPayments),[40,14,26,16,23,23,22,20,22,40,55,18,30,55,30,32],[data.fromDate?"Theo ngày trả thực tế / 실제 지급일 기준":"Theo kỳ lương; ngày trả có thể khác tháng / 급여 대상월 기준, 실제 지급일 별도"]);
     const outstanding=()=>sheet("Còn phải trả",title+" · Còn phải trả / 미지급",headings.outstanding,rows.filter(row=>row.run?row.outstanding!==0:row.payments.length).map(row=>[row.device_user_id,row.name,row.month,row.approved,row.paid,row.outstanding,row.status]),[14,26,16,22,22,22,30],rows.some(row=>!row.run&&row.payments.length)?[draftNote]:[]);
