@@ -281,7 +281,11 @@
     if (manual && (!$("reviewedBase")?.value || !Number.isSafeInteger(baseAmount) || baseAmount < 0 || baseAmount > 1e9 || !reviewedReason)) throw new Error("검토한 기본급과 계산 근거를 입력해 주세요. / Nhập lương đã kiểm tra và căn cứ.");
     if (![allowances,deductions].every((amount)=>Number.isSafeInteger(amount)&&amount>=0&&amount<=1e9)) throw new Error("수당·공제는 0 이상의 정수 VND로 입력하세요. / Nhập số tiền nguyên không âm.");
     const statutoryAmount=Number(row.statutoryAmount||0);
-    const monthlySalaryBasis=!manual&&row?.monthlyProration?.applied?{salaryBasisAmount:row.monthlyProration.fullSalary,salaryBasisMinutes:row.monthlyProration.fullPlannedMinutes}:{};
+    const monthlySalaryBasis = row.monthlyExtraRateSource === "fixed_full_time_rate"
+      ? {salaryBasisAmount:row.monthlyExtraBasisAmount, salaryBasisMinutes:row.monthlyExtraBasisMinutes}
+      : !manual && row.monthlyProration?.applied
+        ? {salaryBasisAmount:row.monthlyProration.fullSalary, salaryBasisMinutes:row.monthlyProration.fullPlannedMinutes}
+        : {};
     const monthlyExtra=row.settlementMode==="monthly_net"?DGV_PAYROLL_RULES.calculateMonthlyExtra({baseAmount,plannedMinutes:row.monthlyPlannedMinutes,extraMinutes:row.monthlyExtraMinutes,...monthlySalaryBasis}):null;
     if(row.settlementMode==="monthly_net"&&(monthlyExtra?.amount==null||monthlyExtra?.hourlyRate==null))throw new Error("월 기준시간과 기본급을 확인해 주세요. / Kiểm tra giờ chuẩn tháng và lương cơ bản.");
     const monthlyExtraAmount=monthlyExtra?.amount??Number(row.monthlyExtraAmount||0);
