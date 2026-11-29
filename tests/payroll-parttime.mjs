@@ -81,6 +81,41 @@ assert.equal(report.minutes, 2);
 assert.equal(report.baseAmount, 1333, "round VND only after summing minute-rate amounts for the month");
 assert.equal(report.wageBreakdown.reduce((sum, item) => sum + item.amount, 0), 1333, "exported detail lines reconcile to the rounded total");
 
+// The new rule rounds a payroll month's completed seconds, rather than each date's minutes.
+const november = { month: "2026-11", today: "2026-12-01" };
+const nov2 = "2026-11-02", nov3 = "2026-11-03";
+for (const [secondEnd, actualSeconds, paidMinutes] of [
+  ["08:10:00", 1199, 0],
+  ["08:10:01", 1200, 30],
+  ["08:39:01", 2940, 30],
+  ["08:40:01", 3000, 60],
+]) {
+  report = calculate({ ...november, records: [
+    ...pair("08:00:00", "08:09:59", nov2),
+    ...pair("08:00:00", secondEnd, nov3),
+  ] });
+  assert.equal(report.actualSeconds, actualSeconds);
+  assert.equal(report.daily.find((row) => row.date === nov2).actualSeconds, 599);
+  assert.equal(report.hourlyPaidMinutes, paidMinutes);
+  assert.equal(report.baseAmount, Math.round(paidMinutes * term.rate / 60));
+  assert.equal(report.wageBreakdown.reduce((sum, line) => sum + line.amount, 0), report.baseAmount);
+}
+
+report = calculate({
+  ...november,
+  terms: [term, { ...term, effective_from: nov3, rate: 60000 }],
+  records: [...pair("08:00:00", "08:10:00", nov2), ...pair("08:00:00", "08:10:00", nov3)],
+});
+assert.equal(report.actualSeconds, 1200);
+assert.equal(report.hourlyPaidMinutes, 30);
+assert.equal(report.baseAmount, 25000, "equal completed time at two rates earns 15 paid minutes at each rate");
+
+report = calculate({ ...november, records: [
+  ...pair("08:00:00", "08:20:00", nov2), punch(`${nov2}T09:00:00`, "in"),
+] });
+assert.equal(report.actualSeconds, 1200);
+assert.equal(report.baseAmount, null, "rounded pay does not bypass an attendance blocker");
+
 // Unfinished or contradictory records preserve proven time but cannot finalize an amount.
 report = calculate({ today: date, records: [...pair("08:00:00", "10:00:00"), punch(`${date}T12:30:00`, "in")] });
 assert.equal(report.minutes, 120);
