@@ -39,6 +39,7 @@
       const active=daily.filter(d=>(!employee.hire_date||d.date>=employee.hire_date)&&(!employee.termination_date||d.date<=employee.termination_date));
       const boundaries=[...new Set([first,...changes.filter(c=>c.effective_from>=first&&c.effective_from<end).map(c=>c.effective_from),end])].sort();
       const segments=[],issues=[],warnings=[],issueDays=new Set();let pending=0;
+      const roundPay=rules.usesMonthlyPayRounding(month),hourlyGroups=[],extraGroups=[];
       function monthlyBasis(term){
         if(basisCache.has(term.id))return basisCache.get(term.id);
         const virtual={...employee,hire_date:first,termination_date:null,employment_type:'full_time'};
@@ -62,15 +63,43 @@
             for(const d of groupDays){const plan=basis.daily.find(row=>row.date===d.date)?.scheduledMinutes||0;planned+=plan;amount+=Number(term.rate)*plan/denominator;if(plan>0&&(d.date>today||(d.date===today&&(!d.checkOut||d.isOpen))))pending++;}
           }else{issues.push('전환 구간의 급여방식을 확인해 주세요 / Kiểm tra cách tính lương theo giai đoạn');continue;}
           for(const d of groupDays)if(d.issues?.length){issueDays.add(d.date);issues.push(...d.issues.map(text=>d.date+': '+text));}
-          const basis=planned?monthlyBasis(term):null;
+          const basis=type==='full_time'&&(planned||roundPay)?monthlyBasis(term):null;
           const extraHourlyRate=rules.fullTimeExtraHourlyRate(month,type);
           const extraMinutes=Math.max(0,minutes-planned);
-          const extraAmount=basis?Math.round(extraHourlyRate===null
-            ? Number(term.rate)*extraMinutes/basis.monthlyPlannedMinutes
-            : extraHourlyRate*extraMinutes/60):0;
-          segments.push({from:groupDays[0].date,to:groupDays.at(-1).date,type,kind:type==='part_time'?'hourly':'monthly',rate:Number(term.rate),baseAmount:Math.round(amount),extraAmount,minutes,plannedMinutes:planned,fullMonthPlannedMinutes:basis?.monthlyPlannedMinutes||0,
-            ...(extraHourlyRate===null?{}:{extraHourlyRate})});
+          const extraAmount=basis&&!roundPay?Math.round(Number(term.rate)*extraMinutes/basis.monthlyPlannedMinutes):0;
+          const segment={from:groupDays[0].date,to:groupDays.at(-1).date,type,kind:type==='part_time'?'hourly':'monthly',rate:Number(term.rate),baseAmount:Math.round(amount),extraAmount,minutes,plannedMinutes:planned,fullMonthPlannedMinutes:basis?.monthlyPlannedMinutes||0,
+            ...(extraHourlyRate===null?{}:{extraHourlyRate})};
+          segments.push(segment);
+          if(roundPay&&type==='part_time')hourlyGroups.push({segment,days:groupDays});
+          if(roundPay&&basis)extraGroups.push({segment,seconds:Math.max(0,seconds-planned*60)});
         }
+      }
+      let hourlyPaidMinutes,monthlyExtraMinutes,monthlyExtraPaidMinutes;
+      if(roundPay&&hourlyGroups.length){
+        const paidDays=hourlyGroups.flatMap(group=>group.days);
+        const paidMinutes=rules.allocateHourlyPayForMonth(paidDays);
+        hourlyPaidMinutes=paidMinutes.reduce((sum,value)=>sum+value,0);
+        // Round VND on the monthly hourly subtotal and carry the rounding difference
+        // through the segment amounts so the breakdown always equals the total.
+        let offset=0,rawTotal=0,paidTotal=0;
+        for(const {segment,days:groupDays} of hourlyGroups){
+          segment.paidMinutes=paidMinutes.slice(offset,offset+groupDays.length).reduce((sum,value)=>sum+value,0);
+          offset+=groupDays.length;
+          rawTotal+=segment.paidMinutes*segment.rate/60;
+          const throughCurrent=Math.round(rawTotal);
+          segment.baseAmount=throughCurrent-paidTotal;
+          paidTotal=throughCurrent;
+        }
+      }
+      if(roundPay&&extraGroups.length){
+        const weights=extraGroups.map(group=>group.seconds);
+        monthlyExtraMinutes=Math.floor(weights.reduce((sum,seconds)=>sum+seconds,0)/60);
+        monthlyExtraPaidMinutes=rules.roundPaidMinutes(monthlyExtraMinutes);
+        const paidMinutes=rules.allocatePaidMinutes(weights,monthlyExtraPaidMinutes);
+        extraGroups.forEach(({segment},index)=>{
+          segment.extraPaidMinutes=paidMinutes[index];
+          segment.extraAmount=Math.round(segment.extraHourlyRate*segment.extraPaidMinutes/60);
+        });
       }
       if(pending)issues.push('월 집계 중: 아직 끝나지 않은 예정 근무일 '+pending+'일 / Còn '+pending+' ngày làm việc chưa kết thúc');
       warnings.push('전환 전·후 급여를 합산하며 실제 지급액은 같은 급여월에서 한 번만 차감합니다. / Cộng lương từng giai đoạn; trừ khoản đã trả cùng kỳ một lần.');
@@ -83,9 +112,11 @@
       return {...base,settlementMode:'employment_segments',baseAmount:invalidAmount?null:baseAmount,statutoryAmount:0,monthlyExtraAmount,
         conversionSegments:segments,conversionHistory:changes,calculationVersion:4,daily,minutes:active.reduce((n,d)=>n+d.minutes,0),actualSeconds:active.reduce((n,d)=>n+(d.actualSeconds||0),0),workedDays:active.filter(d=>d.actualSeconds>0).length,
         ...(attendance?{currentEmploymentAttendance:attendance}:{}),
+        ...(hourlyPaidMinutes===undefined?{}:{hourlyPaidMinutes}),
+        ...(monthlyExtraPaidMinutes===undefined?{}:{monthlyExtraMinutes,monthlyExtraPaidMinutes}),
         monthlyPendingDays:pending,monthlyPlannedMinutes:segments.reduce((n,s)=>n+(s.plannedMinutes||0),0),monthlyActualMinutes:segments.filter(s=>s.type==='full_time').reduce((n,s)=>n+s.minutes,0),
         unresolved,attendanceUnresolved:unresolved,compensationUnresolved:0,compensationIssues:[],issues:[...new Set(issues)],warnings,
-        wageBreakdown:segments.flatMap(s=>[{code:'employment_segment',label:s.from+' ~ '+s.to+' · '+(s.kind==='agreed'?'전환 전 확정급여 / Lương trước chuyển đổi đã chốt':s.type==='part_time'?'시급 / Lương giờ':'전환기간 월급 / Lương tháng theo giai đoạn'),date:s.from,category:'base',amount:s.baseAmount,minutes:s.minutes,rate:s.rate||0,multiplier:1,rawAmount:s.baseAmount},...(s.extraAmount?[{code:'employment_segment_extra',label:'구간 추가급여 / Tiền giờ thêm',date:s.to,category:'monthly_extra',amount:s.extraAmount,minutes:Math.max(0,s.minutes-s.plannedMinutes),rate:s.extraHourlyRate??0,multiplier:1,rawAmount:s.extraAmount}]:[])])};
+        wageBreakdown:segments.flatMap(s=>[{code:'employment_segment',label:s.from+' ~ '+s.to+' · '+(s.kind==='agreed'?'전환 전 확정급여 / Lương trước chuyển đổi đã chốt':s.type==='part_time'?'시급 / Lương giờ':'전환기간 월급 / Lương tháng theo giai đoạn'),date:s.from,category:'base',amount:s.baseAmount,minutes:s.paidMinutes??s.minutes,rate:s.rate||0,multiplier:1,rawAmount:s.baseAmount},...(s.extraAmount?[{code:'employment_segment_extra',label:'구간 추가급여 / Tiền giờ thêm',date:s.to,category:'monthly_extra',amount:s.extraAmount,minutes:s.extraPaidMinutes??Math.max(0,s.minutes-s.plannedMinutes),rate:s.extraHourlyRate??0,multiplier:1,rawAmount:s.extraAmount}]:[])])};
     });
   }
   // Display saved segment results only. Never reuse whole-month fields here:
@@ -99,7 +130,7 @@
       if(s.kind==='agreed')return '<section>'+heading+'<p>합의한 확정급여 / Lương đã chốt theo thỏa thuận: <strong>'+money(s.baseAmount)+' VND</strong></p><p class="muted">일괄 확정금액으로 정산한 구간은 시간별 비교를 표시하지 않습니다. / Giai đoạn chốt theo số tiền thỏa thuận không đối chiếu theo giờ.</p></section>';
       const valid=s.kind==='monthly'&&[s.minutes,s.plannedMinutes,s.fullMonthPlannedMinutes,s.rate,s.baseAmount,s.extraAmount].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0)&&s.fullMonthPlannedMinutes>0;
       if(!valid)return '<section>'+heading+'<p class="muted">이 구간의 저장된 시간 계산 내역이 없어 비교를 표시하지 않습니다. / Không có chi tiết giờ đã lưu cho giai đoạn này.</p></section>';
-      const balance=s.minutes-s.plannedMinutes,sign=balance<0?'−':balance>0?'+':'',extra=Math.max(0,balance);
+      const balance=s.minutes-s.plannedMinutes,sign=balance<0?'−':balance>0?'+':'',extra=s.extraPaidMinutes??Math.max(0,balance);
       const fixedRate=Number.isFinite(s.extraHourlyRate);
       const hourly=fixedRate?s.extraHourlyRate:s.rate*60/s.fullMonthPlannedMinutes;
       const rateLabel=fixedRate?'고정 초과 시급 / Đơn giá vượt giờ cố định':'자동 계산 시급 / Đơn giá giờ tự tính';
@@ -108,7 +139,9 @@
       return '<section>'+heading+'<div class="monthly-time-grid"><div><small>기간 기준시간 / Giờ chuẩn giai đoạn</small><strong data-testid="conversion-period-plan">'+hours(s.plannedMinutes)+'</strong></div><div><small>실제 근무 / Giờ thực tế</small><strong data-testid="conversion-period-actual">'+hours(s.minutes)+'</strong></div><div><small>초과·부족 / Chênh lệch</small><strong data-testid="conversion-period-balance">'+sign+hours(Math.abs(balance))+'</strong></div><div><small>추가 지급 대상 / Phút được trả thêm</small><strong data-testid="conversion-period-extra">'+hours(extra)+'</strong></div></div><p>'+rateLabel+' <strong data-testid="conversion-period-hourly-rate">'+hourlyMoney(hourly)+' VND</strong> · 구간 초과수당 / Tiền vượt giai đoạn <strong data-testid="conversion-period-extra-amount">'+money(s.extraAmount)+' VND</strong></p><p class="muted">'+basisLabel+'약정 월급 / Lương cả tháng '+money(s.rate)+' VND ÷ 월 전체 기준시간 / Giờ chuẩn cả tháng '+hours(s.fullMonthPlannedMinutes)+' · 기간 기본급 / Lương cơ bản giai đoạn '+money(s.baseAmount)+' VND<br>정규직 구간의 기준시간과 비교합니다. 부족해도 해당 구간 기본급은 유지하며, 순초과분만 추가 지급합니다. / Đối chiếu trong giai đoạn toàn thời gian; giữ lương cơ bản khi thiếu giờ, chỉ trả phần vượt.'+(days.length&&dailyMinutes!==s.minutes?'<br>일별 근무표 합계 / Tổng giờ theo từng ngày: '+hours(dailyMinutes)+' · 위 정산시간은 초 단위 근무를 합산한 값입니다. / Giờ đối chiếu ở trên được cộng từ số giây làm việc.':'')+'</p></section>';
     }).join('');
     const month=segments[0].from?.slice(0,7),payDate=/^\d{4}-\d{2}$/.test(month||'')?date(Date.UTC(+month.slice(0,4),+month.slice(5,7),5)):null;
-    return '<div id="conversionMonthlyTimeSummary">'+cards+(run?'<p class="muted">확정 당시 구간별 계산 내역입니다. / Chi tiết từng giai đoạn tại thời điểm chốt.</p>':'<p class="muted">현재까지 기록된 근무시간과 해당 구간 전체 기준시간을 비교한 예상값입니다. / Dự kiến theo giờ đã ghi và giờ chuẩn của cả giai đoạn.</p>')+(payDate?'<p class="notice" data-testid="conversion-pay-date">지급 예정일 / Ngày trả dự kiến: <strong>'+payDate+'</strong> · 해당 월 근무분을 다음 달 5일 지급 / Trả lương tháng vào ngày 5 tháng sau</p>':'')+'</div>';
+    const monthlyPaid=shown.monthlyExtraPaidMinutes;
+    const roundedNote=monthlyPaid===undefined?'':'<p class="muted">급여월 순초과 합계 지급 적용 시간 / Giờ vượt tính lương trong tháng: <strong>'+hours(monthlyPaid)+'</strong> · 30분 단위, 나머지 20분 이상 올림 / Theo mỗi 30 phút, làm tròn lên khi dư từ 20 phút.</p>';
+    return '<div id="conversionMonthlyTimeSummary">'+cards+roundedNote+(run?'<p class="muted">확정 당시 구간별 계산 내역입니다. / Chi tiết từng giai đoạn tại thời điểm chốt.</p>':'<p class="muted">현재까지 기록된 근무시간과 해당 구간 전체 기준시간을 비교한 예상값입니다. / Dự kiến theo giờ đã ghi và giờ chuẩn của cả giai đoạn.</p>')+(payDate?'<p class="notice" data-testid="conversion-pay-date">지급 예정일 / Ngày trả dự kiến: <strong>'+payDate+'</strong> · 해당 월 근무분을 다음 달 5일 지급 / Trả lương tháng vào ngày 5 tháng sau</p>':'')+'</div>';
   }
   function renderDetail(row,run){
     const app=root.DGV_PAYROLL_APP,{state,$,esc,money,hours}=app,employee=state.employees.find(e=>e.id===row.employee_id),shown=run?.snapshot||row,attendance=currentAttendance(shown);
@@ -124,7 +157,7 @@
       const terms=state.terms.filter(t=>t.employee_id===employee.id);if(employee.employment_type==='full_time'&&!state.conversions?.some(c=>c.employee_id===employee.id)&&terms.some(t=>t.pay_type==='hourly'&&t.effective_from<employee.hire_date)&&terms.some(t=>t.pay_type==='monthly'&&t.effective_from===employee.hire_date)){const repair=document.createElement('button');repair.type='button';repair.className='quiet';repair.dataset.convertEmployee=employee.id;repair.dataset.repairConversion='true';repair.textContent='기존 전환 정산 보완 / Bổ sung quyết toán trước chuyển đổi';wrap.append(repair);}
       $('employeeActionBar').append(wrap);
     }
-    if(shown.conversionSegments){const section=document.createElement('section');section.id='employmentConversionSummary';section.className='notice';section.innerHTML='<h3>근무형태 전환 정산 / Quyết toán chuyển loại lao động</h3>'+shown.conversionSegments.map(s=>'<p>'+esc(s.from)+' ~ '+esc(s.to)+' · '+(s.type==='part_time'?'파트타임':'정규직')+' · '+money(s.baseAmount)+' VND'+(s.kind==='agreed'?' (확정금액 / Đã chốt)':'')+(s.extraAmount?' + '+money(s.extraAmount)+' VND':'')+'</p>').join('')+'<p>기지급 / Đã trả '+money(app.paidForEmployee(row.employee_id))+' VND · 월 총급여에서 한 번만 차감합니다. / Trừ một lần từ tổng lương tháng.</p>';$('detailSummary').after(section);}
+    if(shown.conversionSegments){const section=document.createElement('section');section.id='employmentConversionSummary';section.className='notice';section.innerHTML='<h3>근무형태 전환 정산 / Quyết toán chuyển loại lao động</h3>'+shown.conversionSegments.map(s=>'<p>'+esc(s.from)+' ~ '+esc(s.to)+' · '+(s.type==='part_time'?'파트타임':'정규직')+' · '+money(s.baseAmount)+' VND'+(s.kind==='agreed'?' (확정금액 / Đã chốt)':'')+(s.extraAmount?' + '+money(s.extraAmount)+' VND':'')+(s.paidMinutes===undefined?'':' · 지급 적용 / Giờ tính lương '+hours(s.paidMinutes))+'</p>').join('')+'<p>기지급 / Đã trả '+money(app.paidForEmployee(row.employee_id))+' VND · 월 총급여에서 한 번만 차감합니다. / Trừ một lần từ tổng lương tháng.</p>';$('detailSummary').after(section);}
     if(attendance){
       const section=document.createElement('section');section.id='currentEmploymentAttendanceSummary';section.className='notice';
       section.innerHTML='<h3>'+(run?'확정 당시 고용기간 근무 / Chấm công giai đoạn tại lúc chốt':'현재 고용기간 근무 / Chấm công giai đoạn hiện tại')+'</h3><p data-testid="current-employment-period">'+esc(attendanceLabel(attendance))+' · '+esc(attendance.from)+' ~ '+esc(attendance.to)+'</p><p><strong data-testid="current-employment-minutes">'+hours(attendance.minutes)+'</strong> · <strong data-testid="current-employment-days">'+attendance.workedDays+'일 / ngày</strong></p>'+(attendance.previous.length?'<details id="previousEmploymentAttendance"><summary>전환 전 근무기록 / Chấm công trước chuyển đổi</summary>'+attendance.previous.map(period=>'<p>'+esc(period.from)+' ~ '+esc(period.to)+' · '+(period.type==='part_time'?'파트타임 / Bán thời gian':'정규직 / Toàn thời gian')+' · '+hours(period.minutes)+' · '+period.workedDays+'일 / ngày</p>').join('')+'<p class="muted">이전 근무기록은 보존되며, 실제 지급 여부는 지급내역에서 확인합니다. / Giữ chấm công trước đây; xem thanh toán để kiểm tra số đã trả.</p></details>':'');
