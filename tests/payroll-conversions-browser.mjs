@@ -54,7 +54,17 @@ try{
  assert.deepEqual(await page.evaluate(()=>__payrollTest.db.payroll_payments),before);
  assert.match(await action(a,'convert').innerText(),/파트타임 전환/);
  await action(a,'ledger').click();assert.equal(await page.locator('#ledgerBody tr').count(),1);assert.equal(await page.locator('#employeeFilter').inputValue(),a);
- assert.match(await page.locator('[data-testid="ledger-current-employment-minutes"]').innerText(),/0h 0m/);
+ const ledgerRow=page.locator('#ledgerBody tr').first();
+ assert.match(await ledgerRow.getByTestId('ledger-current-employment-minutes').innerText(),/0h 0m/);
+ const periodPay=await ledgerRow.getByTestId('ledger-conversion-period-pay').innerText();
+ assert.match(periodPay,/구간 기준.*120h 0m/s);
+ assert.match(periodPay,/추가.*0 VND/s);
+ const grossCell=ledgerRow.locator('td').nth(2);
+ assert.match(await grossCell.innerText(),/5[.,]900[.,]000.*급여월 합계.*예상/s);
+ const payBreakdown=await grossCell.getByTestId('ledger-conversion-pay-breakdown').innerText();
+ assert.match(payBreakdown,/파트타임.*1[.,]700[.,]000/s);
+ assert.match(payBreakdown,/정규직.*4[.,]200[.,]000/s);
+ assert.match(await ledgerRow.locator('td').nth(4).innerText(),/4[.,]200[.,]000/);
  assert.match(await page.locator('#employmentConversionSummary').innerText(),/1\.700\.000.*4\.200\.000/s);
  await page.locator('#staffDetailClose').click();await page.locator('[data-payroll-tab=employees]').click();await action(a,'attendance').click();
  assert.match(await page.locator('#staffDetailDialog [data-testid="auto-attendance-minutes"]').innerText(),/0h 0m/);
