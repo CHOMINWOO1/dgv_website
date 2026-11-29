@@ -2,6 +2,13 @@
   "use strict";
   const MIN = 60000, DAY = 86400000;
   const core = root.DGV_PAYROLL_CORE;
+  const FULL_TIME_EXTRA_START_MONTH = "2026-11";
+  const FULL_TIME_EXTRA_HOURLY_RATE = 30000;
+
+  function fullTimeExtraHourlyRate(month, employmentType) {
+    return employmentType === "full_time" && /^\d{4}-\d{2}$/.test(month) && month >= FULL_TIME_EXTRA_START_MONTH
+      ? FULL_TIME_EXTRA_HOURLY_RATE : null;
+  }
   const SOURCES = Object.freeze([
     { title: "Bộ luật Lao động 45/2019/QH14, Điều 98, 105–107", url: "https://datafiles.chinhphu.vn/cpp/files/vbpq/2019/12/45.signed.pdf" },
     { title: "Nghị định 145/2020/NĐ-CP, Điều 55–57, 67", url: "https://vanban.chinhphu.vn/?docid=201967&pageid=27160" },
@@ -248,11 +255,11 @@
     const monthlyBalanceMinutes = monthlyActualMinutes - monthlyPlannedMinutes;
     const monthlyExtraMinutes = Math.max(0, monthlyBalanceMinutes);
     const wageBreakdown = [];
-    // Legacy stored extra-price values intentionally do not participate. Derive
-    // from the actual fixed/reviewed base and this month's real planned minutes.
-    const monthlyExtraBasisAmount = monthlyProration?.fullSalary ?? baseAmount, monthlyExtraBasisMinutes = monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes;
+    const fixedExtraRate = fullTimeExtraHourlyRate(month, base.employmentType);
+    const monthlyExtraBasisAmount = fixedExtraRate ?? monthlyProration?.fullSalary ?? baseAmount;
+    const monthlyExtraBasisMinutes = fixedExtraRate !== null ? 60 : (monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes);
     const extra = calculateMonthlyExtra({ baseAmount, plannedMinutes: monthlyPlannedMinutes, extraMinutes: monthlyExtraMinutes,
-      ...(monthlyProration ? { salaryBasisAmount: monthlyExtraBasisAmount, salaryBasisMinutes: monthlyExtraBasisMinutes } : {}) });
+      salaryBasisAmount: monthlyExtraBasisAmount, salaryBasisMinutes: monthlyExtraBasisMinutes });
     const monthlyExtraHourlyRate = extra.hourlyRate, monthlyExtraAmount = employedDates.length ? extra.amount : 0;
     if (Number.isFinite(baseAmount)) wageBreakdown.push({ code: "monthly_base", label: "약정 월급 (시간 부족 공제 없음) / Lương tháng (không trừ giờ thiếu)",
       category: "base", date: first, dayType: "work", minutes: monthlyPlannedMinutes, rate: 0, multiplier: 1, rawAmount: baseAmount, amount: baseAmount });
@@ -263,7 +270,9 @@
     return { ...base, baseAmount, originalBaseAmount: base.baseAmount, settlementMode: "monthly_net", statutoryAmount: 0, wageBreakdown,
       monthlyPlannedMinutes, monthlyActualMinutes, monthlyBalanceMinutes, monthlyExtraMinutes, monthlyExtraAmount, monthlyExtraHourlyRate,
       monthlyProration, monthlyExpectedPayDate: textDate(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 5)),
-      monthlyExtraBasisAmount, monthlyExtraBasisMinutes, monthlyExtraRateSource: monthlyProration ? "full_month_salary_divided_by_full_calendar_hours" : "base_salary_divided_by_planned_hours",
+      monthlyExtraBasisAmount, monthlyExtraBasisMinutes,
+      monthlyExtraRateSource: fixedExtraRate !== null ? "fixed_full_time_rate"
+        : monthlyProration ? "full_month_salary_divided_by_full_calendar_hours" : "base_salary_divided_by_planned_hours",
       minutes: monthlyActualMinutes, actualSeconds: monthlyActualSeconds, workedDays: reviewedDaily.filter((day) => day.actualSeconds > 0).length,
       monthlyActualSeconds, monthlyRoundingMinutes,
       monthlyCreditedMinutes: 0, monthlyPendingDays: pendingDates.length, monthlyReadyToFinalize: attendanceUnresolved + compensationUnresolved === 0,
@@ -544,5 +553,5 @@
         yearToDateOvertimeMinutes: round(priorOt + totalOt), annualCoverageComplete: annualComplete, sources: SOURCES };
     });
   }
-  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, calculateMonthlyExtra, extendSummaries });
+  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, fullTimeExtraHourlyRate, calculateMonthlyExtra, extendSummaries });
 })(typeof globalThis !== "undefined" ? globalThis : window);
