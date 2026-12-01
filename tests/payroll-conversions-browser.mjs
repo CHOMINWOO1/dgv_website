@@ -37,6 +37,7 @@ const idle=()=>page.waitForFunction(()=>window.DGV_PAYROLL_APP?.state.loaded&&!D
 const action=(id,kind)=>page.locator(`#staffList [data-staff-action="${kind}"][data-staff-id="${id}"]`);
 const field=name=>page.locator(`#employmentConversionForm [name="${name}"]`);
 try{
+ await page.clock.setFixedTime(new Date('2026-12-01T05:00:00Z'));
  await page.goto(origin+'/payroll.html#employees');await idle();await page.locator('#month').fill('2026-11');await page.locator('#month').dispatchEvent('change');await idle();
  const [a,b]=await page.evaluate(()=>__payrollTest.db.payroll_employees.map(e=>e.id));
  const before=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_payments));
@@ -51,6 +52,9 @@ try{
  assert.equal(await page.locator('#employmentConversionDialog').isVisible(),false);
  const result=await page.evaluate(id=>({e:__payrollTest.db.payroll_employees.find(e=>e.id===id),row:DGV_PAYROLL_APP.state.summaries.find(r=>r.employee_id===id),paid:DGV_PAYROLL_APP.paidForEmployee(id)}),a);
  assert.equal(result.e.hire_date,'2026-11-03');assert.equal(result.row.baseAmount,5900000);assert.equal(result.row.baseAmount-result.paid,4200000);
+ assert.equal(result.row.unpaidRestDeduction.countedDates.length,18,'only the unworked full-time days are counted');
+ assert.equal(result.row.unpaidRestDeduction.amount,3769231);
+ assert.equal(result.row.conversionSegments[0].baseAmount,1700000,'the prior agreed amount is unchanged');
  assert.deepEqual(await page.evaluate(()=>__payrollTest.db.payroll_payments),before);
  assert.match(await action(a,'convert').innerText(),/파트타임 전환/);
  await action(a,'ledger').click();assert.equal(await page.locator('#ledgerBody tr').count(),1);assert.equal(await page.locator('#employeeFilter').inputValue(),a);
@@ -60,12 +64,13 @@ try{
  assert.match(periodPay,/구간 기준.*124h 48m/s);
  assert.match(periodPay,/추가.*0 VND/s);
  const grossCell=ledgerRow.locator('td').nth(2);
- assert.match(await grossCell.innerText(),/5[.,]900[.,]000.*급여월 합계.*예상/s);
+ assert.match(await grossCell.innerText(),/2[.,]130[.,]000.*급여월 합계.*예상/s);
  const payBreakdown=await grossCell.getByTestId('ledger-conversion-pay-breakdown').innerText();
  assert.match(payBreakdown,/파트타임.*1[.,]700[.,]000/s);
- assert.match(payBreakdown,/정규직.*4[.,]200[.,]000/s);
- assert.match(await ledgerRow.locator('td').nth(4).innerText(),/4[.,]200[.,]000/);
+ assert.match(payBreakdown,/정규직.*430[.,]769/s);
+ assert.match(await ledgerRow.locator('td').nth(4).innerText(),/430[.,]000/);
  assert.match(await page.locator('#employmentConversionSummary').innerText(),/1\.700\.000.*4\.200\.000/s);
+ assert.match(await page.locator('#employmentConversionSummary').innerText(),/3[.,]769[.,]231/);
  await page.locator('#staffDetailClose').click();await page.locator('[data-payroll-tab=employees]').click();await action(a,'attendance').click();
  assert.match(await page.locator('#staffDetailDialog [data-testid="auto-attendance-minutes"]').innerText(),/0h 0m/);
  assert.match(await page.locator('#autoAttendanceSummary').innerText(),/전환 이후 근무시간만 표시/);

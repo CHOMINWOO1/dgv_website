@@ -68,6 +68,22 @@ assert.match(html,/월 급여 별도 정정[\s\S]*\+10,000 VND/);assert.match(ht
 assert.doesNotMatch(html,/data-payment-id="(?:cancelled|outside)"|NEVER-/);
 assert.ok(receipts.buildTableHtml(model).indexOf('data-payment-id="part-first"')<receipts.buildTableHtml(model).indexOf('data-payment-id="full-pay"'),"onscreen flat table follows the same role ordering");
 
+for(const [rounding,unroundedTotal,allowances,deductions,included] of [
+  [1234,118766,20000,0,"수당에 포함"], [-1234,121234,21234,1234,"공제에 포함"],
+]){
+  const roundedInput={...input,runs:[{id:"rounded-run",employee_id:"regular",month:"2026-11-01",base_amount:100000,
+    allowances,deductions,total:120000,snapshot:{employmentType:"full_time",payRounding:{amount:rounding,unroundedTotal,total:120000}}}],
+    payments:[payment("rounded-context","regular","2026-11",43217,"2026-11-05",{run_id:"rounded-run"})],adjustments:[],reversals:[]};
+  const rounded=receipts.buildModel(roundedInput),detail=rounded.rows[0].detail,printed=receipts.buildPrintHtml(rounded);
+  assert.equal(detail.baseAmount,100000);
+  assert.equal(detail.allowances,allowances);
+  assert.equal(detail.deductions,deductions);
+  assert.equal(detail.adjustmentAmount,0,"rounding is already included and not a later adjustment");
+  assert.equal(rounded.totals.activeTotal,43217,"the saved payment is never rounded");
+  assert.ok(detail.issues[0].includes(`${rounding>0?"+":"−"}1,234 VND · ${included}`));
+  assert.equal((printed.match(/최종 급여 반올림/g)||[]).length,1);
+}
+
 const selected=receipts.buildModel({...input,employeeId:"part",fromDate:"2026-11-06",toDate:"2026-11-06"});
 assert.equal(selected.totals.activeTotal,75000);assert.equal(receipts.buildReportGroups(selected)[0].detail.baseAmount,220000,"narrow paid-date selection never prorates monthly salary");
 assert.equal(cell(receipts.buildPrintHtml(selected).match(/<tr data-payment-id="part-second"[\s\S]*?<\/tr>/)[0],"base-amount"),"220,000","first selected payment carries context even if an earlier payment is outside range");

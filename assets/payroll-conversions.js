@@ -34,14 +34,11 @@
       const employee=employees.find(e=>e.id===base.employee_id),changes=conversions.filter(c=>c.employee_id===base.employee_id).sort((a,b)=>a.effective_from.localeCompare(b.effective_from));
       if(!changes.some(c=>c.effective_from>=first&&c.effective_from<end))return base;
       const contractTerms=terms.filter(t=>t.employee_id===employee.id),explicitDays=(input.days||[]).filter(d=>!d._scheduleDefault),basisCache=new Map();
-      const explicitLeaveDates = new Set(explicitDays
-        .filter(day => day.employee_id === employee.id && rules.isExplicitPayrollRestDay(day))
-        .map(day => day.work_date));
       const typed={};for(const employment_type of ['part_time','full_time'])typed[employment_type]=core.summarizeMonth({...input,employees:[{...employee,employment_type}]} )[0];
       const daily=typed.full_time.daily.map(d=>(typed[typeAt(employee,changes,d.date)].daily.find(x=>x.date===d.date)||d));
       const active=daily.filter(d=>(!employee.hire_date||d.date>=employee.hire_date)&&(!employee.termination_date||d.date<=employee.termination_date));
       const boundaries=[...new Set([first,...changes.filter(c=>c.effective_from>=first&&c.effective_from<end).map(c=>c.effective_from),end])].sort();
-      const segments=[],issues=[],warnings=[],issueDays=new Set();let pending=0;
+      const segments=[],issues=[],warnings=[],issueDays=new Set(),pendingWorkDates=new Set();
       const roundPay=rules.usesMonthlyPayRounding(month),hourlyGroups=[],extraGroups=[];
       const flexibleRest = rules.usesFlexibleMonthlyRest(month);
       const monthlyDeductionGroups = [];
@@ -76,7 +73,7 @@
               amount = Number(term.rate) * planned / fullMonthPlannedMinutes;
               for (const day of groupDays) {
                 const complete = day.workIntervals?.length && !day.isOpen && !day.issues.length;
-                if (day.dayType === 'work' && (day.date > today || (day.date === today && !complete))) pending++;
+                if (day.dayType === 'work' && (day.date > today || (day.date === today && !complete))) pendingWorkDates.add(day.date);
               }
             } else {
               const basis = monthlyBasis(term);
@@ -89,7 +86,7 @@
                 const plan = basis.daily.find(row => row.date === day.date)?.scheduledMinutes || 0;
                 planned += plan;
                 amount += Number(term.rate) * plan / fullMonthPlannedMinutes;
-                if (plan > 0 && (day.date > today || (day.date === today && (!day.checkOut || day.isOpen)))) pending++;
+                if (plan > 0 && (day.date > today || (day.date === today && (!day.checkOut || day.isOpen)))) pendingWorkDates.add(day.date);
               }
             }
           } else {
@@ -106,14 +103,13 @@
           if(roundPay&&type==='part_time')hourlyGroups.push({segment,days:groupDays});
           if(roundPay&&fullMonthPlannedMinutes>0)extraGroups.push({segment,seconds:Math.max(0,seconds-planned*60)});
           if (flexibleRest && fullMonthPlannedMinutes > 0) {
-            monthlyDeductionGroups.push({ segment, entries: groupDays
-              .filter(day => explicitLeaveDates.has(day.date))
-              .map(day => ({
-                daily: day,
-                monthlySalary: Number(term.rate),
-                fullMonthPlannedMinutes,
-                scheduledMinutes: rules.scheduledRegularMinutes(term, day.date),
-              })) });
+            const entries = groupDays.map(day => ({
+              daily: day,
+              monthlySalary: Number(term.rate),
+              fullMonthPlannedMinutes,
+              scheduledMinutes: rules.scheduledRegularMinutes(term, day.date),
+            }));
+            monthlyDeductionGroups.push({ segment, entries });
           }
         }
       }
@@ -161,12 +157,12 @@
             .filter(value => unpaidRestDeduction.dates.includes(value));
         }
       }
-      if(pending)issues.push('월 집계 중: 아직 끝나지 않은 예정 근무일 '+pending+'일 / Còn '+pending+' ngày làm việc chưa kết thúc');
+      if(pendingWorkDates.size)issues.push('월 집계 중: 아직 끝나지 않은 예정 근무일 '+pendingWorkDates.size+'일 / Còn '+pendingWorkDates.size+' ngày làm việc chưa kết thúc');
       const pendingRestDates = unpaidRestDeduction?.pendingDates ?? [];
       if (pendingRestDates.length) {
         issues.push('월 집계 중: 공제 대상 휴무일이 아직 지나지 않았습니다 / Ngày nghỉ có thể bị khấu trừ chưa kết thúc: ' + pendingRestDates.join(', '));
       }
-      const monthlyPendingDays = pending + pendingRestDates.length;
+      const monthlyPendingDays = new Set([...pendingWorkDates, ...pendingRestDates]).size;
       warnings.push('전환 전·후 급여를 합산하며 실제 지급액은 같은 급여월에서 한 번만 차감합니다. / Cộng lương từng giai đoạn; trừ khoản đã trả cùng kỳ một lần.');
       const baseAmount=segments.reduce((n,s)=>n+s.baseAmount,0),monthlyExtraAmount=segments.reduce((n,s)=>n+s.extraAmount,0);
       if(!Number.isSafeInteger(baseAmount)||baseAmount<0||baseAmount>1e9)issues.push('급여 금액 범위를 확인해 주세요 / Kiểm tra giới hạn số tiền');
@@ -248,7 +244,7 @@
   function bind(){
     const app=root.DGV_PAYROLL_APP;if(!app)return;
     const {$,state,field}=app,dialog=document.createElement('dialog');dialog.id='employmentConversionDialog';
-    dialog.innerHTML='<form id="employmentConversionForm"><h2 id="employmentConversionTitle"></h2><p id="employmentConversionContext" class="notice"></p><p class="muted">원래 입사일·근무·지급·서명 내역은 보존합니다. 전환일부터 새 조건으로 구간별 계산합니다. / Giữ ngày vào làm và lịch sử; áp dụng điều kiện mới từ ngày chuyển.</p><div class="form-grid"><label>원래 입사일 / Ngày vào làm ban đầu<input name="original_hire_date" type="date" required></label><label>전환일 / Ngày chuyển<input name="effective_from" type="date" required></label><label id="conversionRateLabel">새 월급·시급 VND / Mức lương mới<input name="rate" type="number" min="1" max="1000000000" step="1" required></label><label>근무 시작 / Bắt đầu<input name="shift_start" type="time" required></label><label>근무 종료 / Kết thúc<input name="shift_end" type="time" required></label><label>휴게 시작 / Nghỉ từ<input name="break_start" type="time" required></label><label>휴게 종료 / Nghỉ đến<input name="break_end" type="time" required></label><label>주간 휴무 요일 / Ngày nghỉ tuần<select name="weekly_rest_day">'+['일 / CN','월 / T2','화 / T3','수 / T4','목 / T5','금 / T6','토 / T7'].map((v,i)=>'<option value="'+i+'">'+v+'</option>').join('')+'</select></label></div><p id="conversionFlexibleRestHelp" class="muted" hidden>실제 쉰 날짜를 달력에 저장하세요. 월 4일까지 유급입니다. / Lưu ngày nghỉ thực tế trên lịch. Tối đa 4 ngày nghỉ có lương.</p><label>이달 전환 전 확정급여 VND (선택) / Lương đã chốt trước chuyển trong tháng (tùy chọn)<input name="prior_salary_amount" type="number" min="0" max="1000000000" step="1" placeholder="비우면 근무기록으로 자동 계산 / Để trống để tự tính"></label><p class="muted">실제 지급액이 아니라 합의한 급여 총액입니다. 이전 달 급여는 포함하지 마세요. / Đây là tổng lương đã chốt, không phải số đã trả; không gồm tháng trước.</p><label>전환 사유 / Lý do<input name="reason" required maxlength="1000"></label><label class="check"><input name="confirmed" type="checkbox" required> 전환일과 금액을 확인했습니다. 실제 지급은 별도입니다. / Đã kiểm tra; ghi thanh toán riêng.</label><div class="actions"><button type="button" data-close>취소 / Hủy</button><button type="submit">전환 저장 / Lưu chuyển đổi</button></div></form>';
+    dialog.innerHTML='<form id="employmentConversionForm"><h2 id="employmentConversionTitle"></h2><p id="employmentConversionContext" class="notice"></p><p class="muted">원래 입사일·근무·지급·서명 내역은 보존합니다. 전환일부터 새 조건으로 구간별 계산합니다. / Giữ ngày vào làm và lịch sử; áp dụng điều kiện mới từ ngày chuyển.</p><div class="form-grid"><label>원래 입사일 / Ngày vào làm ban đầu<input name="original_hire_date" type="date" required></label><label>전환일 / Ngày chuyển<input name="effective_from" type="date" required></label><label id="conversionRateLabel">새 월급·시급 VND / Mức lương mới<input name="rate" type="number" min="1" max="1000000000" step="1" required></label><label>근무 시작 / Bắt đầu<input name="shift_start" type="time" required></label><label>근무 종료 / Kết thúc<input name="shift_end" type="time" required></label><label>휴게 시작 / Nghỉ từ<input name="break_start" type="time" required></label><label>휴게 종료 / Nghỉ đến<input name="break_end" type="time" required></label><label>주간 휴무 요일 / Ngày nghỉ tuần<select name="weekly_rest_day">'+['일 / CN','월 / T2','화 / T3','수 / T4','목 / T5','금 / T6','토 / T7'].map((v,i)=>'<option value="'+i+'">'+v+'</option>').join('')+'</select></label></div><p id="conversionFlexibleRestHelp" class="muted" hidden>출퇴근 기록이 없는 지난 날짜는 휴무로 집계합니다. 월 4일까지 유급입니다. / Ngày đã qua không có chấm công được tính là ngày nghỉ. Tối đa 4 ngày có lương.</p><label>이달 전환 전 확정급여 VND (선택) / Lương đã chốt trước chuyển trong tháng (tùy chọn)<input name="prior_salary_amount" type="number" min="0" max="1000000000" step="1" placeholder="비우면 근무기록으로 자동 계산 / Để trống để tự tính"></label><p class="muted">실제 지급액이 아니라 합의한 급여 총액입니다. 이전 달 급여는 포함하지 마세요. / Đây là tổng lương đã chốt, không phải số đã trả; không gồm tháng trước.</p><label>전환 사유 / Lý do<input name="reason" required maxlength="1000"></label><label class="check"><input name="confirmed" type="checkbox" required> 전환일과 금액을 확인했습니다. 실제 지급은 별도입니다. / Đã kiểm tra; ghi thanh toán riêng.</label><div class="actions"><button type="button" data-close>취소 / Hủy</button><button type="submit">전환 저장 / Lưu chuyển đổi</button></div></form>';
     document.body.append(dialog);let candidate=null,requestId=null,revision=null;
     function syncConversionRest(form){
       const month=field(form,'effective_from').value.slice(0,7);

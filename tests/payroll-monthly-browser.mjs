@@ -30,7 +30,7 @@ const field=(form,name)=>page.locator(`#${form} [name="${name}"]`);
 const submit=async form=>{await page.locator(`#${form} button[type="submit"]`).click();await idle();};
 const refresh=async()=>{await page.locator("#refresh").click();await idle();};
 const summary=()=>page.evaluate(id=>DGV_PAYROLL_APP.state.summaries.find(row=>row.employee_id===id),employee);
-const closeDay=async(type,manual=false)=>{await field("dayForm","day_type").selectOption(type);await field("dayForm","check_in").fill(manual?"2026-09-02T10:00":"");await field("dayForm","check_out").fill(manual?"2026-09-02T20:00":"");await field("dayForm","reason").fill("Synthetic administrator calendar override");await submit("dayForm");};
+const closeDay=async(type,manual=false,date="2026-09-02")=>{await field("dayForm","day_type").selectOption(type);await field("dayForm","check_in").fill(manual?`${date}T10:00`:"");await field("dayForm","check_out").fill(manual?`${date}T20:00`:"");await field("dayForm","reason").fill("Synthetic administrator calendar override");await submit("dayForm");};
 try{
   await page.goto(`${origin}/payroll.html`);await page.locator("#ledgerBody [data-employee]").first().waitFor();
   await page.evaluate(id=>{
@@ -82,6 +82,7 @@ try{
   await page.locator("#saveReview").click();await idle();assert.match(await page.locator("#draftTotal").innerText(),/7[.,]017[.,]550/);
   await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
   const run=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);assert.equal(run.base_amount,7000000);assert.equal(run.allowances,17600);assert.equal(run.deductions,50);assert.equal(run.total,7017550);assert.equal(run.snapshot.monthlyExtraAmount,17500);assert.equal(run.snapshot.statutoryAmount,0);
+  assert.equal(run.snapshot.payRounding == null,true,"September finalization retains exact VND");
   await page.evaluate(id=>{const term=__payrollTest.db.payroll_terms.find(t=>t.employee_id===id&&t.monthly_settlement==="monthly_net");term.rate=9000000;__payrollTest.db.payroll_revision[0].version++;},employee);await refresh();
   assert.match(await page.locator('[data-testid="month-extra-amount"]').innerText(),/17[.,]500/,"finalized monthly view keeps its saved rate and premium");
   await openPayrollView(page,"payments");
@@ -176,8 +177,8 @@ try{
   const reviewedRun=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);
   assert.equal(reviewedRun.base_amount,7500000);assert.equal(reviewedRun.allowances,18750);assert.equal(reviewedRun.total,7518750);assert.equal(reviewedRun.snapshot.monthlyExtraHourlyRate,37500);assert.equal(reviewedRun.snapshot.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.reviewedAmounts.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.wageBreakdown.reduce((sum,item)=>sum+item.amount,0),7518750);
 
-  // Enter the actual agreed dates through the normal attendance calendar. The
-  // missing dates cannot turn into deductions until the administrator marks them.
+  // Missing dates count automatically. Calendar leave and attendance corrections
+  // can still confirm that a date does not count as an unworked day.
   await page.reload();
   await page.locator("#ledgerBody [data-employee]").first().waitFor();
   const offDates=["03","07","11","16","20","25"].map(day=>`2026-11-${day}`);
@@ -203,14 +204,39 @@ try{
   row=await summary();
   assert.equal(row.monthlyPlannedMinutes,12480);
   assert.equal(row.monthlyExtraPaidMinutes,30);
-  assert.equal(row.unpaidRestDeduction.amount,0);
-  assert.deepEqual(row.unpaidRestDeduction.countedDates,[]);
+  assert.equal(row.unpaidRestDeduction.amount,538462);
+  assert.deepEqual(row.unpaidRestDeduction.countedDates,offDates);
+  assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_days.length),0,"automatic absence counting never writes calendar entries");
   await openPayrollView(page,"attendance");
-  for(const [index,date] of offDates.entries()){
-    await page.locator(`#calendar [data-day="${date}"]`).click();
-    await closeDay(index%2 ? "unpaid_leave" : "rest");
-  }
-  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_days.filter(row=>row.employee_id===id).length,employee),6);
+  const offCell=date=>page.locator(`#calendar [data-day="${date}"]`);
+  assert.match(await offCell(offDates[0]).innerText(),/휴무 \/ Nghỉ/);
+  assert.match(await offCell(offDates[4]).innerText(),/무급 휴무/);
+  const offRow=page.locator(`#dailyBody tr[data-work-date="${offDates[4]}"]`);
+  assert.deepEqual((await offRow.locator("td").allTextContents()).slice(1,4),["—","—","—"]);
+  assert.doesNotMatch(await offRow.innerText(),/출퇴근 기록 없음/);
+  const teamOff=page.locator(`#teamCalendar [data-team-date="${offDates[4]}"]`);
+  assert.match(await teamOff.innerText(),/휴무 1명/);
+  await teamOff.click();
+  const teamRow=page.locator(`#teamDayRows tr[data-team-row="${employee}"]`);
+  assert.deepEqual((await teamRow.locator("td").allTextContents()).slice(1,3),["—","—"]);
+  assert.match(await teamRow.innerText(),/무급 휴무/);
+  const openOffDate=date=>page.locator(`#calendar [data-day="${date}"]`).click();
+  await openOffDate(offDates[0]);
+  await closeDay("paid_leave");
+  assert.deepEqual((await summary()).unpaidRestDeduction.countedDates,offDates.slice(1));
+  assert.match(await offCell(offDates[0]).innerText(),/유급/);
+  assert.equal((await summary()).unpaidRestDeduction.amount,269231,"approved paid leave does not consume the four paid off days");
+  await openOffDate(offDates[0]);
+  await closeDay("work");
+  await openOffDate(offDates[1]);
+  await closeDay("work",true,offDates[1]);
+  assert.deepEqual((await summary()).unpaidRestDeduction.countedDates,offDates.filter(date=>date!==offDates[1]));
+  assert.equal((await summary()).unpaidRestDeduction.amount,269231,"a completed attendance correction removes that date");
+  await openOffDate(offDates[1]);
+  await closeDay("rest");
+  await openOffDate(offDates[4]);
+  await closeDay("unpaid_leave");
+  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_days.filter(row=>row.employee_id===id).length,employee),3);
   await openPayrollView(page,"ledger");
   row=await summary();
   assert.equal(row.monthlyPlannedMinutes,12480,"six approved off days leave the November standard at 208 hours");
@@ -227,25 +253,33 @@ try{
   assert.match(await page.getByTestId("month-rest-deduction").innerText(),/538[.,]462/);
   await page.locator("#unpaidRestSummary summary").click();
   assert.deepEqual(await page.locator("#unpaidRestSummary li time").allTextContents(),offDates.slice(4));
-  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]476[.,]538/);
-  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]476[.,]538/);
+  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]480[.,]000/);
+  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]480[.,]000/);
+  assert.match(await page.getByTestId("pay-rounding-before").innerText(),/6[.,]476[.,]538/);
+  assert.match(await page.getByTestId("pay-rounding-amount").innerText(),/\+\s*3[.,]462/);
+  assert.match(await page.getByTestId("pay-rounding-total").innerText(),/6[.,]480[.,]000/);
   assert.equal(await page.locator("#deductions").inputValue(),"0");
   await page.locator("#deductions").fill("2500");
   await page.locator("#adjustmentNote").fill("Synthetic manual deduction");
+  await page.locator("#allowances").fill("3500");
+  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]480[.,]000/,"manual allowance and deduction are applied before rounding");
+  await page.locator("#allowances").fill("0");
   await page.locator("#saveReview").click();
   await idle();
   assert.equal(await page.locator("#deductions").inputValue(),"2500","restoring a review restores only the manual input");
-  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]474[.,]038/);
+  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]470[.,]000/);
+  assert.match(await page.getByTestId("pay-rounding-amount").innerText(),/[-−]\s*4[.,]038/);
   await page.locator("#finalize").click();
   await page.locator('#confirmForm input[type="checkbox"]').check();
   await submit("confirmForm");
   const leaveRun=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_runs.find(run=>run.month==="2026-11-01")));
   assert.equal(leaveRun.base_amount,7000000);
   assert.equal(leaveRun.allowances,15000);
-  assert.equal(leaveRun.deductions,540962);
-  assert.equal(leaveRun.total,6474038);
+  assert.equal(leaveRun.deductions,545000,"a negative rounding difference is stored on the deductions side");
+  assert.equal(leaveRun.total,6470000);
   assert.deepEqual(leaveRun.snapshot.unpaidRestDeduction.dates,offDates.slice(4));
   assert.equal(leaveRun.snapshot.reviewedAmounts.manualDeductions,2500);
+  assert.deepEqual(leaveRun.snapshot.payRounding,{unroundedTotal:6474038,amount:-4038,total:6470000});
   await page.evaluate(value=>{
     __payrollTest.db.payroll_days.find(day=>day.work_date===value).day_type="holiday";
     __payrollTest.db.payroll_revision[0].version++;
@@ -253,8 +287,46 @@ try{
   await refresh();
   assert.equal((await summary()).unpaidRestDeduction.amount,269231,"a changed calendar affects the live calculation");
   assert.match(await page.getByTestId("month-rest-deduction").innerText(),/538[.,]462/,"the finalized detail still uses the snapshot");
-  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]474[.,]038/);
+  assert.match(await page.getByTestId("pay-rounding-before").innerText(),/6[.,]474[.,]038/);
+  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]470[.,]000/);
   assert.deepEqual(await page.evaluate(()=>__payrollTest.db.payroll_runs.find(run=>run.month==="2026-11-01")),leaveRun);
+
+  // Part-time paid duration still converts 80 actual minutes to 90 payable
+  // minutes. The resulting exact halfway amount rounds up before the advance.
+  const partTimer=await page.evaluate(()=>{
+    const data=__payrollTest.db;
+    const employee=data.payroll_employees[1];
+    Object.assign(employee,{employment_type:"part_time",employment_status:"active"});
+    data.payroll_attendance_raw.push(
+      {id:"parttime-in",employee_id:employee.id,occurred_at:"2026-11-29T10:00:00",punch_type:"in"},
+      {id:"parttime-out",employee_id:employee.id,occurred_at:"2026-11-29T11:20:00",punch_type:"out"},
+    );
+    data.payroll_payments.push({id:"parttime-advance",employee_id:employee.id,run_id:null,payroll_month:"2026-11-01",amount:7000,paid_on:"2026-11-29",method:"cash"});
+    data.payroll_revision[0].version++;
+    return employee.id;
+  });
+  await refresh();
+  await page.locator("#employeeFilter").selectOption(partTimer);
+  await openPayrollView(page,"ledger");
+  const partTime=await page.evaluate(id=>DGV_PAYROLL_APP.state.summaries.find(row=>row.employee_id===id),partTimer);
+  assert.equal(partTime.hourlyActualMinutes,80);
+  assert.equal(partTime.hourlyPaidMinutes,90);
+  assert.equal(partTime.baseAmount,45000);
+  const partLedger=page.locator("#ledgerBody tr").first();
+  assert.match(await partLedger.locator("td").nth(2).innerText(),/50[.,]000/);
+  assert.match(await partLedger.locator("td").nth(4).innerText(),/43[.,]000/,"the advance comes off the rounded wage");
+  assert.match(await page.locator("#draftTotal").innerText(),/50[.,]000/);
+  await page.locator("#finalize").click();
+  assert.match(await page.locator("#confirmText").innerText(),/50[.,]000/);
+  await page.locator('#confirmForm input[type="checkbox"]').check();
+  await submit("confirmForm");
+  const hourlyRun=await page.evaluate(id=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===id),partTimer);
+  assert.equal(hourlyRun.base_amount,45000);
+  assert.equal(hourlyRun.allowances,5000,"a positive rounding difference is stored on the allowances side");
+  assert.equal(hourlyRun.deductions,0);
+  assert.equal(hourlyRun.total,50000);
+  assert.deepEqual(hourlyRun.snapshot.payRounding,{unroundedTotal:45000,amount:5000,total:50000});
+  assert.match(await partLedger.locator("td").nth(4).innerText(),/43[.,]000/,"finalization preserves the prior advance without rounding the balance");
   assert.deepEqual(errors,[]);
-  console.log("Payroll monthly browser passed: legacy month, attendance and exports, flexible November calendar, manual review, and finalized snapshots.");
+  console.log("Payroll monthly browser passed: legacy month, attendance and exports, November leave and manual review, final wage rounding and advances, and finalized snapshots.");
 }finally{await browser.close();}

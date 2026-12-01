@@ -14,6 +14,16 @@ assert.match(html,/미확정/);assert.match(html,/실제 지급 합계[^<]*300/)
 data.runs[0].snapshot.hourlyRates=[];data.runs[0].snapshot.hourlyRate=42000;assert.match(print(),/42\.000/);
 data.runs[0].snapshot.hourlyActualMinutes=null;data.runs[0].snapshot.minutes=null;assert.doesNotMatch(print(),/0시간 0분/,'missing work duration stays empty');
 data.payments[0].paid_on='2026-11-31';assert.throws(print,/date|날짜|ngay/i);
+
+const november={kind:'ledger',month:'2026-11',employees:[{id:'a',name:'Archived'},{id:'b',name:'Draft'}],
+  runs:[{id:'old-november-run',employee_id:'a',month:'2026-11-01',base_amount:1234999,total:1234999,snapshot:{}}],
+  summaries:[{employee_id:'b',month:'2026-11',baseAmount:159999,monthlyExtraAmount:2500}],
+  payments:[{id:'november-payment',run_id:'old-november-run',paid_on:'2026-11-30',amount:16789,method:'cash'}]};
+const novemberModel=context.DGV_PAYROLL_TAX.summarizePayroll(november),archived=novemberModel.rows.find(row=>row.employee_id==='a'),draft=novemberModel.rows.find(row=>row.employee_id==='b');
+assert.equal(archived.approved,1234999,'an older finalized November amount is never rounded again');
+assert.equal(archived.paid,16789,'a recorded payment is never rounded');
+assert.equal(draft.base,159999,'the draft base is an unrounded component');
+assert.equal(draft.approved,null,'the official export does not imply approval for draft payroll');
 console.log('Ledger print unit passed: historical names, private identity strings, actual dates, cancelled exclusions, hourly/monthly duration sources, multiple hourly rates, labelled monthly conversion, adjusted finalized salary once, draft/null handling, escaping and immutable input.');
 
 // Exercise the actual async loader: logout can happen while its final revision

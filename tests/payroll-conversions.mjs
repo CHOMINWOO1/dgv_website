@@ -82,12 +82,14 @@ const markedDays = [
   dayMark('13', 'paid_leave'), dayMark('14', 'rest'), // The latter is worked.
   dayMark('16', 'unpaid_leave'), dayMark('17', 'rest'),
   dayMark('18', 'unpaid_leave'), dayMark('19', 'rest'),
-  dayMark('20', 'unpaid_leave'), dayMark('21', 'unpaid_leave'), // The latter has an unresolved punch.
+  dayMark('21', 'unpaid_leave'), // This date has an unresolved punch.
   dayMark('23', 'holiday'),
 ];
+const closedShift = day => ['10:00:00', '18:00:00'].map((time, index) => ({
+  employee_id: 'e', occurred_at: `2026-11-${day}T${time}`, punch_type: index ? 'out' : 'in',
+}));
 const markedRecords = [
-  { employee_id: 'e', occurred_at: '2026-11-14T10:00:00', punch_type: 'in' },
-  { employee_id: 'e', occurred_at: '2026-11-14T18:00:00', punch_type: 'out' },
+  ...['14', '22', '24', '25', '26', '27', '28', '29', '30'].flatMap(closedShift),
   { employee_id: 'e', occurred_at: '2026-11-21T10:00:00', punch_type: 'in' },
 ];
 const leaveInput = {
@@ -98,24 +100,24 @@ const leaveInput = {
 };
 const leaveMonth = calculate(leaveInput);
 const deduction = leaveMonth.unpaidRestDeduction;
-assert.deepEqual(Array.from(deduction.countedDates), ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']);
-assert.deepEqual(Array.from(deduction.dates), ['2026-11-20'], 'the first four are shared across full-time contracts');
-assert.equal(deduction.basis[0].scheduledMinutes, 480);
-assert.equal(deduction.basis[0].monthlySalary, 8000000, 'the charged date uses its own effective contract');
-assert.equal(deduction.basis[0].fullMonthPlannedMinutes, 12480, 'the full-month standard is 26 days irrespective of marked dates');
-assert.equal(deduction.amount, 307692);
+assert.deepEqual(Array.from(deduction.countedDates), ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']);
+assert.deepEqual(Array.from(deduction.dates), ['2026-11-19', '2026-11-20'], 'marked and unmarked days share the first four across full-time contracts');
+assert.deepEqual(Array.from(deduction.basis, item => item.scheduledMinutes), [600, 480]);
+assert.deepEqual(Array.from(deduction.basis, item => item.monthlySalary), [7000000, 8000000], 'each charged date uses its own effective contract');
+assert.deepEqual(Array.from(deduction.basis, item => item.fullMonthPlannedMinutes), [15600, 12480], 'the full-month standard is 26 days irrespective of marked dates');
+assert.equal(deduction.amount, 576923);
 assert.equal(leaveMonth.conversionSegments[0].kind, 'agreed');
 assert.equal(leaveMonth.conversionSegments[0].baseAmount, 1700000);
 assert.equal(leaveMonth.conversionSegments[0].unpaidRestDeductionDates, undefined);
-assert.deepEqual(Array.from(leaveMonth.conversionSegments[1].unpaidRestDeductionDates), []);
+assert.deepEqual(Array.from(leaveMonth.conversionSegments[1].unpaidRestDeductionDates), ['2026-11-19']);
 assert.deepEqual(Array.from(leaveMonth.conversionSegments[2].unpaidRestDeductionDates), ['2026-11-20']);
 assert.equal(leaveMonth.baseAmount, leaveMonth.conversionSegments.reduce((sum, segment) => sum + segment.baseAmount, 0), 'store the deduction separately from base wages');
 const noMarks = calculate({ ...leaveInput, days: [] });
 assert.equal(leaveMonth.baseAmount, noMarks.baseAmount, 'day marks do not change the base prorated standard');
 assert.equal(leaveMonth.monthlyExtraAmount, noMarks.monthlyExtraAmount, 'day marks do not change the overtime threshold');
-const openMonth = calculate({ ...leaveInput, today: '2026-11-20', records: markedRecords.slice(0, 2) });
-assert.equal(openMonth.unpaidRestDeduction.amount, 0, 'the payroll day in progress is not yet chargeable');
-assert.deepEqual(Array.from(openMonth.unpaidRestDeduction.countedDates), ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19']);
+const openMonth = calculate({ ...leaveInput, today: '2026-11-20', records: markedRecords.filter(record => record.occurred_at < '2026-11-20') });
+assert.equal(openMonth.unpaidRestDeduction.amount, 269231, 'the payroll day in progress is not yet chargeable');
+assert.deepEqual(Array.from(openMonth.unpaidRestDeduction.countedDates), ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19']);
 
 const overnight = calculate({
   ...leaveInput,
@@ -126,7 +128,7 @@ const overnight = calculate({
     { employee_id: 'e', occurred_at: '2026-11-13T02:00:00', punch_type: 'out' },
   ],
 });
-assert.deepEqual(Array.from(overnight.unpaidRestDeduction.dates), ['2026-11-20'], 'work reaching the marked day from the prior segment prevents charging it');
+assert.deepEqual(Array.from(overnight.unpaidRestDeduction.dates), ['2026-11-19', '2026-11-20'], 'work reaching the marked day from the prior segment prevents charging it');
 
 const acrossMonth = calculate({
   ...input,
@@ -135,6 +137,7 @@ const acrossMonth = calculate({
   conversions: [{ ...conversion, effective_from: '2026-11-01' }],
   days: ['01', '02', '03', '04', '05', '06'].map(day => dayMark(day, 'rest')),
   records: [
+    ...Array.from({ length: 24 }, (_, index) => String(index + 7).padStart(2, '0')).flatMap(closedShift),
     { employee_id: 'e', occurred_at: '2026-10-31T22:00:00', punch_type: 'in' },
     { employee_id: 'e', occurred_at: '2026-11-01T02:00:00', punch_type: 'out' },
   ],

@@ -76,6 +76,15 @@ assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "full_time"), 30000);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-12", "full_time"), 30000);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "part_time"), null);
 
+for (const [unroundedTotal, total] of [[0, 0], [4999, 0], [5000, 10000], [5001, 10000],
+  [1234999, 1230000], [1235000, 1240000], [1235001, 1240000]]) {
+  assert.deepEqual(plain(rules.roundMonthlyPay("2026-11", unroundedTotal)), {
+    unroundedTotal, total, amount: total - unroundedTotal,
+  }, `November rounds ${unroundedTotal} VND only at the final total`);
+}
+assert.equal(rules.roundMonthlyPay("2026-10", 1235000), null, "prior months do not apply whole-salary rounding");
+assert.equal(rules.roundMonthlyPay("2026-12", 1235000).total, 1240000);
+
 for (const [actual, expected] of [[0, 0], [19, 0], [20, 30], [29, 30], [30, 30], [49, 30], [50, 60], [79, 60], [80, 90]]) {
   assert.equal(rules.roundPaidMinutes(actual), expected, `round ${actual} actual minutes to ${expected} paid minutes`);
 }
@@ -100,7 +109,11 @@ assert.equal(report.monthlyExtraPaidMinutes, 0, "short hours offset overtime bef
 assert.equal(report.baseAmount, 7000000);
 assert.equal(report.monthlyExtraAmount, 0);
 
-const reviewNovemberRest = overrides => calculate({ month: "2026-11", today: "2026-12-01", records: [], ...overrides });
+const reviewNovemberRest = ({ days = [], terms = [term], employees = [employee], records, changes, extraRecords = [], ...options }) => {
+  const month = "2026-11";
+  const attendance = records ?? fullRecords({ month, days, terms, employees, changes });
+  return calculate({ month, today: "2026-12-01", days, terms, employees, ...options, records: [...attendance, ...extraRecords] });
+};
 const fifthOffDay = day("2026-11-29", "rest");
 const sixthOffDay = day("2026-11-30", "unpaid_leave");
 const approvedOffDays = [...novemberRestDays, fifthOffDay, sixthOffDay];
@@ -118,14 +131,8 @@ assert.deepEqual(plain(report.unpaidRestDeduction.basis[0]), {
 
 const generatedSunday = rules.createMonthSchedule({ month: "2026-11", employee, terms: [term] })
   .find(row => row.work_date === "2026-11-29");
-const createdAt = "2026-11-01T03:00:00Z";
-const untouchedSunday = { ...generatedSunday, created_at: createdAt, updated_at: createdAt };
-report = reviewNovemberRest({ days: [...novemberRestDays, untouchedSunday, sixthOffDay] });
-assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "an untouched generated legacy weekday is not pre-agreed rest");
-report = reviewNovemberRest({ days: [...novemberRestDays, { ...untouchedSunday, updated_at: "2026-11-25T03:00:00Z" }, sixthOffDay] });
-assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a reviewed legacy entry is preserved");
-report = reviewNovemberRest({ days: [...novemberRestDays, { ...fifthOffDay, reason: "월 근무표 등록 / Lập lịch tháng" }, sixthOffDay] });
-assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a saved entry with ambiguous provenance is preserved");
+report = reviewNovemberRest({ days: [...novemberRestDays, generatedSunday, sixthOffDay] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "legacy generated days without attendance count by the same no-record rule");
 
 report = reviewNovemberRest({ days: approvedOffDays, today: "2026-11-29" });
 assert.equal(report.unpaidRestDeduction.amount, 0, "today and future dates are not yet unpaid rest");
@@ -135,8 +142,20 @@ report = reviewNovemberRest({ days: approvedOffDays, today: "2026-11-30" });
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29"]);
 assert.equal(report.unpaidRestDeduction.amount, 269231);
 
-report = reviewNovemberRest({ days: [] });
-assert.deepEqual(plain(report.unpaidRestDeduction.countedDates), [], "unmarked Sundays and missing attendance do not count");
+const storedRestDays = plain(novemberRestDays);
+report = reviewNovemberRest({ days: novemberRestDays, changes: { "2026-11-29": null } });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29"], "a past unmarked date with no attendance counts as excess rest");
+assert.equal(report.daily.find(row => row.date === "2026-11-29").dayType, "work", "the effective calendar day type stays separate from payroll rest classification");
+assert.deepEqual(novemberRestDays, storedRestDays, "calculation never adds a saved rest date or changes existing dates");
+report = reviewNovemberRest({ days: novemberRestDays, today: "2026-11-30", changes: { "2026-11-30": null } });
+assert.deepEqual(plain(report.unpaidRestDeduction.pendingDates), ["2026-11-30"], "last unmarked day is not deducted until it ends");
+assert.equal(report.unpaidRestDeduction.amount, 0);
+assert.equal(report.monthlyPendingDays, 1, "last day is not counted twice for pending work and potential rest");
+assert.equal(report.monthlyReadyToFinalize, false);
+report = reviewNovemberRest({ days: [], records: [] });
+assert.equal(report.unpaidRestDeduction.countedDates.length, 30, "all past days without attendance count even with no saved day types");
+assert.equal(report.unpaidRestDeduction.dates.length, 26);
+assert.equal(report.unpaidRestDeduction.amount, 7000000, "total automatic deduction is capped at the contractual base");
 assert.equal(report.monthlyPlannedMinutes, 208 * 60);
 assert.equal(report.unresolved, 0);
 report = reviewNovemberRest({ employees: [{ ...employee, employment_type: "part_time" }] });
@@ -144,8 +163,8 @@ assert.equal(report.daily.find(row => row.date === "2026-11-29").dayType, "rest"
 assert.equal(report.monthlyPlannedMinutes, 250 * 60, "25 scheduled part-time days use the legacy no-break policy");
 assert.equal(report.unpaidRestDeduction, undefined);
 
-for (const records of [pair("2026-11-29", "10:00", "20:00"), [punch("2026-11-29T10:00:00")]]) {
-  report = reviewNovemberRest({ days: approvedOffDays, records });
+for (const extraRecords of [pair("2026-11-29", "10:00", "20:00"), pair("2026-11-29", "12:30", "13:00"), [punch("2026-11-29T10:00:00")]]) {
+  report = reviewNovemberRest({ days: approvedOffDays, extraRecords });
   assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "work or unmatched punches exclude that rest date");
 }
 const incompleteManualRest = day("2026-11-29", "rest", { check_in: "2026-11-29T10:00:00" });
@@ -153,13 +172,19 @@ report = reviewNovemberRest({ days: [...novemberRestDays, incompleteManualRest, 
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "an incomplete manual correction is attendance evidence");
 
 const directedPair = (start, end) => [{ ...punch(start), punch_type: "in" }, { ...punch(end), punch_type: "out" }];
-report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-11-28T22:00:00", "2026-11-29T01:00:00") });
+const previousNight = { "2026-11-28": null };
+report = reviewNovemberRest({ days: approvedOffDays, changes: previousNight, extraRecords: directedPair("2026-11-28T22:00:00", "2026-11-29T01:00:00") });
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "positive work extending into rest excludes that date");
-report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-11-28T22:00:00", "2026-11-29T00:00:00") });
+report = reviewNovemberRest({ days: approvedOffDays, changes: previousNight, extraRecords: directedPair("2026-11-28T22:00:00", "2026-11-29T00:00:00") });
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a prior shift ending at midnight has no work on the rest date");
-report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-10-31T22:00:00", "2026-11-01T01:00:00") });
+report = reviewNovemberRest({ days: approvedOffDays.slice(1), changes: { "2026-11-01": null },
+  extraRecords: directedPair("2026-10-31T22:00:00", "2026-11-01T01:00:00") });
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "prior-month work extending into the first date is not rest");
-assert.equal(report.monthlyActualMinutes, 0, "cross-month work still belongs to its original payroll month");
+assert.equal(report.monthlyActualMinutes, 24 * 8 * 60, "cross-month work still belongs to its original payroll month");
+
+const nightTerm = { ...term, shift_start: "20:00", shift_end: "04:00", break_start: "23:00", break_end: "00:00" };
+report = reviewNovemberRest({ days: approvedOffDays, terms: [nightTerm], records: [{ ...punch("2026-11-01T02:00:00"), punch_type: "out" }] });
+assert.ok(!report.unpaidRestDeduction.countedDates.includes("2026-11-01"), "a disputed overnight punch is not inferred as first-day rest");
 
 const scheduleChange = { ...term, effective_from: "2026-11-16", shift_end: "21:00", weekly_rest_day: 3 };
 report = reviewNovemberRest({ days: approvedOffDays, terms: [term, scheduleChange] });
@@ -174,6 +199,11 @@ assert.equal(report.monthlyProration.activePlannedMinutes, 6656);
 assert.equal(report.baseAmount, Math.round(7000000 * 16 / 30));
 assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"]);
 assert.equal(report.unpaidRestDeduction.amount, 269231);
+
+report = reviewNovemberRest({ employees: [{ ...employee, hire_date: "2026-11-10", termination_date: "2026-11-15" }], records: [] });
+assert.deepEqual(plain(report.unpaidRestDeduction.countedDates), ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"]);
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-14", "2026-11-15"], "hire and termination dates are included but dates outside employment do not count");
+assert.equal(report.unpaidRestDeduction.amount, 538462);
 
 // Today's +1 hour is offset against tomorrow's -2 hours across the entire month.
 report = calculate({ records: fullRecords({ changes: { "2026-10-01": { end: "21:00" }, "2026-10-02": { end: "18:00" } } }) });

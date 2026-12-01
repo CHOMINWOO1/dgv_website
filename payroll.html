@@ -53,7 +53,7 @@
             <details id="advancedSettings" class="panel"><summary>추가 설정 · 계산 규칙·백업 / Cài đặt &amp; sao lưu</summary><div id="settingsMount"></div></details>
           </section>
           <section id="view-attendance" role="tabpanel" aria-labelledby="tab-attendance" hidden>
-            <section class="panel team-calendar-panel"><div class="section-head"><div><h2>전체 직원 근무 달력 / Lịch toàn bộ nhân viên</h2><p class="muted">날짜를 누르면 그날 근무한 모든 직원의 출퇴근을 볼 수 있습니다. / Chọn ngày để xem tất cả nhân viên.</p></div><span id="teamMonthSummary" class="badge neutral"></span></div><div id="teamCalendarMonthNavigation" class="calendar-month-navigation" role="group" aria-label="전체 직원 달력 월 선택 / Chọn tháng"></div><div id="teamCalendar" class="team-calendar" aria-label="전체 직원 월간 근무 달력"></div>
+            <section class="panel team-calendar-panel"><div class="section-head"><div><h2>전체 직원 근무 달력 / Lịch toàn bộ nhân viên</h2><p class="muted">날짜를 누르면 직원별 출퇴근과 휴무를 볼 수 있습니다. / Chọn ngày để xem chấm công và ngày nghỉ của từng nhân viên.</p></div><span id="teamMonthSummary" class="badge neutral"></span></div><div id="teamCalendarMonthNavigation" class="calendar-month-navigation" role="group" aria-label="전체 직원 달력 월 선택 / Chọn tháng"></div><div id="teamCalendar" class="team-calendar" aria-label="전체 직원 월간 근무 달력"></div>
               <section id="teamDayDetail" class="team-day-detail" aria-live="polite"><h3 id="teamDayTitle"></h3><div class="table-scroll"><table><thead><tr><th>직원 / Nhân viên</th><th>출퇴근 구간 / Vào · Ra</th><th>근무 / Giờ làm</th><th>상태 / Trạng thái</th><th>상세 / Chi tiết</th></tr></thead><tbody id="teamDayRows"></tbody></table></div></section>
             </section>
             <section class="panel import-panel" aria-labelledby="importTitle"><div><h2 id="importTitle">출퇴근 엑셀 가져오기 / Nhập chấm công</h2><p class="muted">N308 .xlsx · 최대 5 MB · 기존 기록은 중복 저장하지 않습니다. / Bỏ qua bản ghi trùng.</p></div><div class="import-controls"><label class="sr-only" for="importFile">N308 엑셀 파일</label><input id="importFile" type="file" accept=".xlsx" /><button id="previewImport">내용 확인 / Xem trước</button></div><div id="importPreview" hidden></div></section>
@@ -96,10 +96,10 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.2"></script>
   <script src="assets/supabase-config.js"></script><script src="assets/dgv-data.js"></script><script src="assets/supabase-client.js"></script><script src="assets/qr-staff.js"></script>
-<script src="assets/dgv-xlsx.js?v=20261031-5"></script><script src="assets/payroll-core.js?v=20261031-7"></script><script src="assets/payroll-rules.js?v=20261201-flex-rest-1"></script><script src="assets/payroll-tax.js?v=20261129-round-paid-time-1"></script><script src="assets/payroll-archive.js?v=20261029-3"></script><script src="assets/payroll.js?v=20261201-flex-rest-1"></script><script src="assets/payroll-receipts.js?v=20261201-flex-rest-1"></script><script src="assets/payroll-receipts-xlsx.js?v=20261031-6"></script><script src="assets/payroll-advanced.js?v=20261201-flex-rest-1"></script>
-  <script src="assets/payroll-workspace.js?v=20261114-ledger-popup-1"></script>
+<script src="assets/dgv-xlsx.js?v=20261031-5"></script><script src="assets/payroll-core.js?v=20261031-7"></script><script src="assets/payroll-rules.js?v=20261201-absence-round-1"></script><script src="assets/payroll-tax.js?v=20261129-round-paid-time-1"></script><script src="assets/payroll-archive.js?v=20261029-3"></script><script src="assets/payroll.js?v=20261201-absence-round-1"></script><script src="assets/payroll-receipts.js?v=20261201-absence-round-1"></script><script src="assets/payroll-receipts-xlsx.js?v=20261031-6"></script><script src="assets/payroll-advanced.js?v=20261201-absence-round-1"></script>
+  <script src="assets/payroll-workspace.js?v=20261201-absence-round-1"></script>
   <script src="assets/payroll-services.js?v=20261029-10"></script>
-  <script src="assets/payroll-conversions.js?v=20261201-flex-rest-1"></script>
+  <script src="assets/payroll-conversions.js?v=20261201-absence-round-1"></script>
   <script src="assets/payroll-break-settings.js?v=20261126-current-period-1"></script>
 </body>
 </html>

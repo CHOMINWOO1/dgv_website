@@ -44,7 +44,7 @@
     field(form,"rate").min=hourly?"1":"0";
     $("monthlySettlementLabel").hidden=!monthly;$("weeklyRestLabel").hidden=!net||flexible;$("monthlyNetHelp").hidden=!net;
     $("monthlyNetHelp").textContent=flexible
-      ?"월 기준시간은 (달력 일수 − 4일) × 하루 순근무시간입니다. 실제 쉰 날짜는 달력에 저장하세요. 월 4일까지 유급이며 5일째부터 공제됩니다. / Giờ chuẩn tháng = (số ngày theo lịch − 4) × giờ làm chuẩn mỗi ngày sau khi trừ giờ nghỉ. Lưu ngày thực tế nghỉ trên lịch. Tối đa 4 ngày có lương, từ ngày thứ 5 bị khấu trừ."
+      ?"월 기준시간은 (달력 일수 − 4일) × 하루 순근무시간입니다. 출퇴근 기록이 없는 지난 날짜는 휴무로 집계합니다. 월 4일까지 유급이며 5일째부터 공제됩니다. / Giờ chuẩn tháng = (số ngày theo lịch − 4) × giờ làm chuẩn mỗi ngày sau khi trừ giờ nghỉ. Ngày đã qua không có chấm công được tính là ngày nghỉ. Tối đa 4 ngày có lương, từ ngày thứ 5 bị khấu trừ."
       :"월 기준시간 이하도 기본 월급을 유지합니다. / Giữ lương cơ bản khi thiếu giờ.";
     $("statutoryHourlyLabel").hidden=net||(hourly&&partTime);field(form,"overtime_hourly_rate").disabled=net||(hourly&&partTime);
     $("partTimeHelp").hidden=!partTime;$("termsBreakHelp").hidden=partTime;
@@ -181,7 +181,7 @@
     const amountLabel=`자동 공제 / Khấu trừ tự động <strong data-testid="month-rest-deduction">${amount}</strong>`;
     const details=deduction.countedDates.length?`<details${open}><summary>${amountLabel} · 날짜와 근거 / Ngày nghỉ và cách tính</summary>
       ${cap}
-      <p class="muted">달력에 저장한 지난 휴무일을 집계합니다. 월 4일까지 유급입니다. / Tính các ngày nghỉ đã lưu trên lịch và đã qua. Tối đa 4 ngày có lương.</p>
+      <p class="muted">출퇴근 기록이 없는 지난 날짜를 휴무로 집계합니다. 월 4일까지 유급입니다. / Tính ngày đã qua không có chấm công là ngày nghỉ. Tối đa 4 ngày có lương.</p>
       ${paidDates.length?`<p>유급 휴무 / Ngày nghỉ có lương · ${dateList(paidDates)}</p>`:""}
       ${basis?`<p>무급 휴무 / Ngày nghỉ không lương · 월급 × 하루 순근무시간 ÷ 월 기준시간 / Lương tháng × giờ chuẩn ngày ÷ giờ chuẩn tháng</p><ul>${basis}</ul>`:""}
     </details>`:`<div>${amountLabel}</div>`;
@@ -206,7 +206,9 @@
       const hourlyNote=paidHours===undefined
         ? "완료된 실제 근무시간 × 해당 날짜의 기본시급으로 계산합니다. 예정시간 미달에 따른 추가 공제는 없습니다. / Tính giờ thực làm đã hoàn tất × đơn giá áp dụng trong ngày; không trừ thêm khi ít hơn lịch dự kiến."
         : "월 실제 근무 합계를 30분 단위로 계산하며, 나머지가 20분 이상이면 올림합니다. / Tổng giờ làm tháng tính theo mỗi 30 phút, làm tròn lên khi dư từ 20 phút.";
-      $("detailSummary").innerHTML=`<div class="monthly-time-grid" id="hourlyTimeSummary"><div><small>실제 근무시간 / Giờ thực làm</small><strong data-testid="hourly-actual-minutes">${hours(shown.hourlyActualMinutes??shown.minutes??0)}</strong></div>${paidCard}<div><small>${rates.length>1?"기간별 기본시급 / Đơn giá theo kỳ":"기본시급 / Đơn giá mỗi giờ"}</small><strong data-testid="hourly-base-rate">${esc(rate)}</strong></div><div><small>${run?"확정 당시 계산금액 / Tiền công khi chốt":completedOnly?"완료 근무 예상 / Dự kiến theo ca đã hoàn tất":"현재까지 계산금액 / Tiền công đến hiện tại"}</small><strong data-testid="hourly-earned-amount">${earned==null?"미산정 / Chưa tính":money(earned)+" VND"}</strong></div></div><p class="muted">${hourlyNote}${shown.breakPolicy==="none"?"<br />점심·휴게시간 차감 없음 / Không trừ giờ nghỉ trưa.":""}${run?"<br />확정 당시 계산입니다. 현재 출퇴근은 출퇴근 메뉴에서 확인하세요. / Bản tính khi chốt; xem chấm công hiện tại trong mục Chấm công.":""}</p>`;
+      const totalRoundingNote=(run?run.snapshot?.payRounding:DGV_PAYROLL_RULES.usesMonthlyPayRounding($("month").value))
+        ? "<br />만동 단위 반올림은 정산에서 월 급여 총액에 적용됩니다. / Tổng lương tháng được làm tròn đến 10.000 VND khi quyết toán." : "";
+      $("detailSummary").innerHTML=`<div class="monthly-time-grid" id="hourlyTimeSummary"><div><small>실제 근무시간 / Giờ thực làm</small><strong data-testid="hourly-actual-minutes">${hours(shown.hourlyActualMinutes??shown.minutes??0)}</strong></div>${paidCard}<div><small>${rates.length>1?"기간별 기본시급 / Đơn giá theo kỳ":"기본시급 / Đơn giá mỗi giờ"}</small><strong data-testid="hourly-base-rate">${esc(rate)}</strong></div><div><small>${run?"확정 당시 계산금액 / Tiền công khi chốt":completedOnly?"완료 근무 예상 / Dự kiến theo ca đã hoàn tất":"현재까지 계산금액 / Tiền công đến hiện tại"}</small><strong data-testid="hourly-earned-amount">${earned==null?"미산정 / Chưa tính":money(earned)+" VND"}</strong></div></div><p class="muted">${hourlyNote}${totalRoundingNote}${shown.breakPolicy==="none"?"<br />점심·휴게시간 차감 없음 / Không trừ giờ nghỉ trưa.":""}${run?"<br />확정 당시 계산입니다. 현재 출퇴근은 출퇴근 메뉴에서 확인하세요. / Bản tính khi chốt; xem chấm công hiện tại trong mục Chấm công.":""}</p>`;
     }
     if(monthly){
       const balance=Number(shown.monthlyBalanceMinutes||0),sign=balance<0?"−":balance>0?"+":"";
@@ -235,7 +237,7 @@
     const employeeTerms=state.terms.filter(t=>t.employee_id===row.employee_id&&t.pay_type==="monthly"&&t.monthly_settlement==="monthly_net").sort((a,b)=>b.effective_from.localeCompare(a.effective_from));
     if(employeeTerms.length){
       const restText=shown.unpaidRestDeduction
-        ?"실제 쉰 날짜를 달력에 저장 · 월 4일까지 유급 / Lưu ngày nghỉ thực tế trên lịch · tối đa 4 ngày có lương"
+        ?"출퇴근 기록이 없는 지난 날짜는 휴무로 집계 · 월 4일까지 유급 / Ngày đã qua không có chấm công được tính là ngày nghỉ · tối đa 4 ngày có lương"
         :`주 1회 휴무 / Nghỉ mỗi tuần: ${esc(weekdays[employeeTerms[0].weekly_rest_day??0])} · 달력 지정 우선 / Ưu tiên ngày trên lịch`;
       $("termsList").insertAdjacentHTML("beforeend",`<p class="muted">월 합산 정산 / Bù trừ cả tháng<br />${restText}</p>`);
     }
@@ -252,6 +254,8 @@
     for(const tr of $("dailyBody").closest("table").querySelectorAll("thead tr,tbody tr"))for(const index of [4,5,6])if(tr.children.length===8)tr.children[index].hidden=row.settlementMode==="hourly_actual";
     if(shown.wageBreakdown?.length)$("reviewArea").insertAdjacentHTML("afterbegin",`<details open><summary>급여 계산 내역 / Chi tiết tính lương</summary><div class="table-scroll"><table class="wage-breakdown"><thead><tr><th>항목 / Khoản</th><th>근무 / Giờ</th><th>금액 / VND</th></tr></thead><tbody>${shown.wageBreakdown.map(item=>`<tr><td>${esc(item.date||"")} ${esc(item.label||item.code)}</td><td>${hours(item.minutes)}</td><td>${money(item.amount)}</td></tr>`).join("")}</tbody></table></div></details>`);
     if(shown.warnings?.length)$("reviewArea").insertAdjacentHTML("afterbegin",`<ul class="notice warning">${shown.warnings.map(warning=>`<li>${esc(warning)}</li>`).join("")}</ul>`);
+    renderPaymentDetail(row,run);
+    renderPayRounding(run?run.snapshot?.payRounding:app.estimatedPayRounding(row),!!run);
     if(!run){
       $("reviewArea").insertAdjacentHTML("beforeend",'<button id="saveReview" class="quiet">검토내용 저장 / Lưu duyệt</button>');
       $("saveReview").disabled=!!row.attendanceUnresolved;
@@ -277,7 +281,6 @@
 
 
     }
-    renderPaymentDetail(row,run);
     renderRawAttendance(row);
     renderAutoAttendance(row,run);
   }
@@ -353,7 +356,24 @@
     await renderReceiptRange(rangeData);
     if(summaries.some(r=>r.rangeRoundingMinutes))$("rangeResult").insertAdjacentHTML("beforeend",'<p class="muted">월 합산 직원은 조회기간 내 실제 초를 직원·월별로 합친 후 분으로 환산합니다. 일별 표시분 합계와 차이가 날 수 있습니다. / Cộng giây thực tế theo nhân viên và tháng rồi lấy phút; tổng có thể khác phút từng ngày.</p>');
   }
+  function renderPayRounding(rounding,confirmed=false) {
+    const existing=$("payRoundingDetail");
+    if(!rounding){existing?.remove();return;}
+    const sign=rounding.amount<0?"−":rounding.amount>0?"+":"";
+    const label=confirmed
+      ?"확정 당시 월 급여 총액 만동 단위 반올림 / Làm tròn tổng lương tháng đến 10.000 VND khi chốt"
+      :"월 급여 총액 만동 단위 반올림 / Làm tròn tổng lương tháng đến 10.000 VND";
+    const html=`<p id="payRoundingDetail" class="muted" data-testid="pay-rounding-detail">${label}<br />반올림 전 / Trước làm tròn <strong data-testid="pay-rounding-before">${money(rounding.unroundedTotal)} VND</strong> · 조정 / Chênh lệch <strong data-testid="pay-rounding-amount">${sign}${money(Math.abs(rounding.amount))} VND</strong> · 반올림 후 / Sau làm tròn <strong data-testid="pay-rounding-total">${money(rounding.total)} VND</strong></p>`;
+    if(existing)existing.outerHTML=html;
+    else {
+      const draftTotal=$("draftTotal")?.closest(".review-total");
+      if(draftTotal)draftTotal.insertAdjacentHTML("afterend",html);
+      else $("reviewArea").insertAdjacentHTML("beforeend",html);
+    }
+  }
   function renderMonthlyDraft(values) {
+    renderPayRounding(values?.payRounding);
+    if(!values)return;
     if($("paymentTotals"))$("paymentTotals").innerHTML=paymentBalanceHtml(values.total,app.paidForEmployee(values.row.employee_id),false);
     if(values.unpaidRestDeduction)renderUnpaidRestSummary(values.unpaidRestDeduction,true);
     if(values.row.settlementMode!=="monthly_net")return;
@@ -365,6 +385,7 @@
     const snapshot={
       ...values.row,
       ...(values.unpaidRestDeduction?{unpaidRestDeduction:values.unpaidRestDeduction}:{}),
+      ...(values.payRounding?{payRounding:values.payRounding}:{}),
       adjustmentNote:values.note,
       calculationVersion:values.row.settlementMode==="employment_segments"?4:3,
       reviewedAmounts:{
@@ -672,7 +693,7 @@
       input.checked=!flexible&&(net?Number(input.value)===Number(term.weekly_rest_day??0):rule.default_weekly_rest_days.includes(Number(input.value)));
     });
     form.querySelector("p").textContent=flexible
-      ?"빈 날짜는 근무일로 채우고 저장한 휴무는 보존합니다. 실제 휴무일은 달력에서 날짜별로 지정하세요. / Điền ngày trống là ngày làm và giữ ngày nghỉ đã lưu. Chọn từng ngày nghỉ thực tế trên lịch."
+      ?"빈 날짜의 근무표를 채우고 저장한 일정은 유지합니다. 출퇴근 기록이 없는 지난 날짜는 급여에서 휴무로 집계합니다. / Điền lịch cho ngày trống và giữ lịch đã lưu. Ngày đã qua không có chấm công được tính là ngày nghỉ khi tính lương."
       :net?"주 1회 휴무를 선택하세요. 이 달의 기존 날짜별 지정은 보존합니다. / Chọn một ngày nghỉ mỗi tuần; giữ nguyên ngày đã đặt trong tháng."
       :"기존에 지정한 날짜는 보존하고 빈 날짜만 채웁니다. / Giữ nguyên ngày đã đặt.";
     openDialog("scheduleDialog");

@@ -45,6 +45,23 @@ try{
     assert.equal(await page.evaluate(()=>__payrollTest.calls.filter(call=>call.table).length),0,"polling cannot read payroll for a guest or non-admin");await page.close();
   }
   const page=await newPage("admin");await page.waitForFunction(()=>DGV_PAYROLL_APP?.state.loaded);
+  // A missing day becomes a rest day when midnight passes in Vietnam,
+  // even when no one has edited the database since the last payroll load.
+  await page.clock.setFixedTime(new Date("2026-11-05T16:59:00Z"));
+  await page.evaluate(()=>{
+    const db=__payrollTest.db;
+    db.payroll_employees[0].employment_type="full_time";
+    db.payroll_terms.push({...db.payroll_terms[0],id:"monthly-rollover",effective_from:"2026-11-01",pay_type:"monthly",monthly_settlement:"monthly_net",rate:9000000});
+  });
+  await page.locator("#month").fill("2026-11");await page.locator("#month").dispatchEvent("change");
+  await page.waitForFunction(()=>DGV_PAYROLL_APP.state.loaded&&!DGV_PAYROLL_APP.state.busy);
+  const restDates=()=>page.evaluate(()=>DGV_PAYROLL_APP.state.summaries[0].unpaidRestDeduction.countedDates);
+  const beforeRollover=await revision(page);
+  assert.equal((await restDates()).length,4);
+  await page.clock.setFixedTime(new Date("2026-11-05T17:01:00Z"));
+  await page.locator("h1").click();await poll(page);
+  assert.equal(await revision(page),beforeRollover);
+  assert.equal((await restDates()).length,5);
   await page.locator("#month").fill("2026-10");await page.locator("#month").dispatchEvent("change");await page.waitForFunction(()=>DGV_PAYROLL_APP.state.loaded&&!DGV_PAYROLL_APP.state.busy);await page.locator("h1").click();
   assert.equal(await page.evaluate(()=>__payrollPolls.length),1);
   const readsBefore=await page.evaluate(()=>__payrollTest.calls.filter(call=>call.table==="payroll_employees").length);

@@ -120,6 +120,12 @@
     detail.baseAmount=detailNumber(run?run.base_amount:snapshot.baseAmount,{integer:true});
     if(run){
       detail.allowances=detailNumber(run.allowances,{integer:true});detail.deductions=detailNumber(run.deductions,{integer:true});
+      const rounding=detailNumber(snapshot.payRounding?.amount,{integer:true,signed:true});
+      if(rounding){
+        const signed=(rounding>0?"+":"−")+Math.abs(rounding).toLocaleString("en-US");
+        const included=rounding>0?"수당에 포함 / Đã tính vào phụ cấp":"공제에 포함 / Đã tính vào khấu trừ";
+        detail.issues.push(`최종 급여 반올림 / Làm tròn lương ${signed} VND · ${included}`);
+      }
       for(const adjustment of adjustments.filter(item=>item.run_id===run.id)){
         const value=detailNumber(adjustment.amount,{integer:true,signed:true});if(value===null)throw new Error("월 급여 정정액을 확인하세요. / Kiểm tra điều chỉnh lương.");
         detail.adjustmentAmount+=value;if(!Number.isSafeInteger(detail.adjustmentAmount))throw new Error("월 급여 정정 합계를 확인하세요. / Kiểm tra tổng điều chỉnh.");

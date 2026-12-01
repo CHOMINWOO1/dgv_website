@@ -6,11 +6,16 @@
   const PAY_ROUNDING_START_MONTH = "2026-11";
   const UNPAID_REST_START_MONTH = "2026-11";
   const PAID_REST_DAYS = 4;
-  const WEEKLY_SCHEDULE_REASON = "주간 휴무 패턴으로 근무표 작성 / Lập lịch theo ngày nghỉ hằng tuần";
   const FULL_TIME_EXTRA_HOURLY_RATE = 30000;
 
   function usesMonthlyPayRounding(month) {
     return /^\d{4}-\d{2}$/.test(month) && month >= PAY_ROUNDING_START_MONTH;
+  }
+
+  function roundMonthlyPay(month, unroundedTotal) {
+    if (!usesMonthlyPayRounding(month) || !Number.isSafeInteger(unroundedTotal) || unroundedTotal < 0) return null;
+    const total = Math.round(unroundedTotal / 10000) * 10000;
+    return { unroundedTotal, amount: total - unroundedTotal, total };
   }
 
   function usesFlexibleMonthlyRest(month) {
@@ -136,23 +141,32 @@
   // The first day of a month can still contain worked time from the prior payroll month.
   function previousWorkDateAttendance({ first, today, employee, terms, days, records }) {
     const date = textDate(dateMs(first) - DAY);
-    const hasRecords = records.some(record => record.employee_id === employee.id && core.parseTimestamp(record.occurred_at)?.slice(0, 10) === date);
+    const hasRecords = records.some(record => record.employee_id === employee.id &&
+      [date, first].includes(core.parseTimestamp(record.occurred_at)?.slice(0, 10)));
     const hasCorrection = days.some(day => day.employee_id === employee.id && day.work_date === date && (day.check_in || day.check_out));
     if (!hasRecords && !hasCorrection) return [];
     const [previous] = core.summarizeMonth({ month: date.slice(0, 7), today, employees: [employee], terms, days, records });
     return previous.daily.filter(day => day.date === date);
   }
 
-  // Callers supply only explicit rest and unpaid leave records for the monthly salary periods.
+  // Callers supply the calendar days in eligible full-time monthly salary periods.
   function calculateUnpaidRestDeduction({ month, today, entries, maxAmount, attendance = entries.map(({ daily }) => daily) }) {
     if (!usesFlexibleMonthlyRest(month)) return null;
     const asOf = today || textDate(Date.now() + 7 * 60 * MIN);
-    const workedDates = new Set();
+    const attendanceDates = new Set();
     for (const daily of attendance) {
       for (const { start, end } of daily.netWorkIntervals || []) {
         const from = stamp(start), to = stamp(end);
         if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
-          for (const { date } of calendarPieces([[from, to]])) workedDates.add(date);
+          for (const { date } of calendarPieces([[from, to]])) attendanceDates.add(date);
+        }
+      }
+      // An orphaned or ambiguous overnight punch can be attributed to the previous
+      // work date. Its actual calendar date still has evidence and is not a rest day.
+      if (daily.issues?.length) {
+        for (const value of [daily.checkIn, daily.checkOut, daily.openCheckIn]) {
+          const timestamp = stamp(value);
+          if (Number.isFinite(timestamp)) attendanceDates.add(textDate(timestamp));
         }
       }
     }
@@ -160,8 +174,8 @@
     for (const entry of entries) {
       const { daily } = entry;
       if (daily.date.slice(0, 7) !== month) continue;
-      if (daily.dayType !== "rest" && daily.dayType !== "unpaid_leave") continue;
-      if (workedDates.has(daily.date) || daily.actualSeconds > 0 || daily.rawCount > 0 || daily.checkIn || daily.checkOut || daily.isOpen || daily.issues?.length) continue;
+      if (!["work", "rest", "unpaid_leave"].includes(daily.dayType)) continue;
+      if (attendanceDates.has(daily.date) || daily.actualSeconds > 0 || daily.rawCount > 0 || daily.checkIn || daily.checkOut || daily.isOpen || daily.issues?.length) continue;
       eligibleByDate.set(daily.date, entry);
     }
     const eligibleDates = [...eligibleByDate.keys()].sort();
@@ -225,17 +239,11 @@
       if (existing.has(date)) return { ...existing.get(date) };
       const rest = weeklyRestDays.includes(new Date(dateMs(date)).getUTCDay());
       return { employee_id: employee.id, work_date: date, day_type: rest ? "rest" : "work", check_in: null, check_out: null,
-        reason: WEEKLY_SCHEDULE_REASON };
+        reason: "주간 휴무 패턴으로 근무표 작성 / Lập lịch theo ngày nghỉ hằng tuần" };
     });
   }
 
   const isMonthlyNet = (term) => Boolean(term && term.pay_type === "monthly" && term.monthly_settlement === "monthly_net");
-  function isExplicitPayrollRestDay(day) {
-    if (!day || day._scheduleDefault || !["rest", "unpaid_leave"].includes(day.day_type)) return false;
-    // Preserve reviewed dates and any other reason whose origin is ambiguous.
-    const edited = day.created_at && day.updated_at && day.created_at !== day.updated_at;
-    return day.day_type !== "rest" || day.reason !== WEEKLY_SCHEDULE_REASON || Boolean(edited);
-  }
   function effectiveMonthTerms(employee, employeeTerms, dates) {
     const relevant = [...new Set(dates.filter((date) => withinEmployment(employee, date)).map((date) => latest(employeeTerms, date)).filter(Boolean))];
     return relevant.length ? relevant : [latest(employeeTerms, dates[0])].filter(Boolean);
@@ -375,7 +383,6 @@
         scheduleDefaultUsed: day?._scheduleDefault === true, monthlyPending: pending,
         overtimeCandidates: [], nightCandidates: [], approvedOvertimeMinutes: 0, approvedNightMinutes: 0, statutoryAmount: 0 };
     });
-    if (pendingDates.length) issue("월 집계 중: 아직 끝나지 않은 예정 근무일 " + pendingDates.length + "일. 월 전체 기록을 확인한 후 확정하세요 / Đang tổng hợp: còn " + pendingDates.length + " ngày làm theo lịch; chốt sau khi đủ dữ liệu tháng");
     const monthlyActualSeconds = reviewedDaily.reduce((sum, day) => sum + Number(day.actualSeconds || 0), 0);
     const monthlyActualMinutes = Math.floor(monthlyActualSeconds / 60);
     const monthlyRoundingMinutes = monthlyActualMinutes - reviewedDaily.reduce((sum, day) => sum + Number(day.minutes || 0), 0);
@@ -391,22 +398,23 @@
       salaryBasisAmount: monthlyExtraBasisAmount, salaryBasisMinutes: monthlyExtraBasisMinutes });
     const monthlyExtraHourlyRate = extra.hourlyRate, monthlyExtraAmount = employedDates.length ? extra.amount : 0;
     const fullMonthPlannedMinutes = monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes;
-    const explicitOffDays = flexibleRest ? reviewedDaily.filter(daily => {
-      const day = dayMap.get(daily.date);
-      return withinEmployment(employee, daily.date) && isMonthlyNet(latest(employeeTerms, daily.date)) && isExplicitPayrollRestDay(day);
-    }) : [];
-    const deductionAttendance = explicitOffDays.some(daily => daily.date === first && daily.date < asOf)
+    const monthlyDays = flexibleRest ? reviewedDaily.filter(daily =>
+      withinEmployment(employee, daily.date) && isMonthlyNet(latest(employeeTerms, daily.date))) : [];
+    const deductionAttendance = monthlyDays.some(daily => daily.date === first && daily.date < asOf)
       ? [...previousWorkDateAttendance({ first, today: asOf, employee, terms: employeeTerms, days, records }), ...reviewedDaily]
       : reviewedDaily;
     const unpaidRestDeduction = flexibleRest ? calculateUnpaidRestDeduction({
       month, today: asOf, attendance: deductionAttendance, maxAmount: baseAmount,
-      entries: explicitOffDays.map(daily => {
+      entries: monthlyDays.map(daily => {
         const term = latest(employeeTerms, daily.date);
         return { daily, monthlySalary: term?.rate == null ? null : Number(term.rate), fullMonthPlannedMinutes,
           scheduledMinutes: scheduledRegularMinutes(term, daily.date) };
       }),
     }) : null;
-    if (unpaidRestDeduction?.pendingDates.length) issue("초과 휴무일이 아직 끝나지 않았습니다. 휴무를 확인한 후 급여를 확정하세요 / Ngày nghỉ vượt mức chưa kết thúc; hãy xác nhận trước khi chốt lương");
+    const monthlyPendingDays = new Set([...pendingDates, ...(unpaidRestDeduction?.pendingDates || [])]).size;
+    if (monthlyPendingDays) issue(flexibleRest
+      ? "월 집계 중: 아직 끝나지 않은 날짜 " + monthlyPendingDays + "일. 출퇴근·휴무를 확인한 후 확정하세요 / Đang tổng hợp: còn " + monthlyPendingDays + " ngày chưa kết thúc; kiểm tra chấm công và ngày nghỉ trước khi chốt"
+      : "월 집계 중: 아직 끝나지 않은 예정 근무일 " + monthlyPendingDays + "일. 월 전체 기록을 확인한 후 확정하세요 / Đang tổng hợp: còn " + monthlyPendingDays + " ngày làm theo lịch; chốt sau khi đủ dữ liệu tháng");
     if (Number.isFinite(baseAmount)) wageBreakdown.push({ code: "monthly_base", label: "약정 월급 (시간 부족 공제 없음) / Lương tháng (không trừ giờ thiếu)",
       category: "base", date: first, dayType: "work", minutes: monthlyPlannedMinutes, rate: 0, multiplier: 1, rawAmount: baseAmount, amount: baseAmount });
     if (Number.isFinite(monthlyExtraAmount)) wageBreakdown.push({ code: "monthly_net_extra", label: "월 순초과시간 추가급여 / Tiền giờ vượt ròng trong tháng",
@@ -423,7 +431,7 @@
         : monthlyProration ? "full_month_salary_divided_by_full_calendar_hours" : "base_salary_divided_by_planned_hours",
       minutes: monthlyActualMinutes, actualSeconds: monthlyActualSeconds, workedDays: reviewedDaily.filter((day) => day.actualSeconds > 0).length,
       monthlyActualSeconds, monthlyRoundingMinutes,
-      monthlyCreditedMinutes: 0, monthlyPendingDays: pendingDates.length, monthlyReadyToFinalize: attendanceUnresolved + compensationUnresolved === 0,
+      monthlyCreditedMinutes: 0, monthlyPendingDays, monthlyReadyToFinalize: attendanceUnresolved + compensationUnresolved === 0,
       scheduleDefaultUsed, plannedMinutes: monthlyPlannedMinutes, fullMonthPlannedMinutes, paidScheduledMinutes,
       paidLeaveDays, unpaidLeaveDays, holidayDays, restDays, daily: reviewedDaily, ruleVersionIds: [], warnings,
       regularOvertimeMinutes: 0, restWorkMinutes: 0, holidayWorkMinutes: 0, nightMinutes: 0, nightOvertimeMinutes: 0,
@@ -716,5 +724,5 @@
         yearToDateOvertimeMinutes: round(priorOt + totalOt), annualCoverageComplete: annualComplete, sources: SOURCES };
     });
   }
-  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, isExplicitPayrollRestDay, usesMonthlyPayRounding, usesFlexibleMonthlyRest, fullTimeExtraHourlyRate, roundPaidMinutes, allocatePaidMinutes, allocateHourlyPayForMonth, calculateMonthlyExtra, calculateUnpaidRestDeduction, flexibleMonthlyRegularMinutes, scheduledRegularMinutes, previousWorkDateAttendance, extendSummaries });
+  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, usesMonthlyPayRounding, roundMonthlyPay, usesFlexibleMonthlyRest, fullTimeExtraHourlyRate, roundPaidMinutes, allocatePaidMinutes, allocateHourlyPayForMonth, calculateMonthlyExtra, calculateUnpaidRestDeduction, flexibleMonthlyRegularMinutes, scheduledRegularMinutes, previousWorkDateAttendance, extendSummaries });
 })(typeof globalThis !== "undefined" ? globalThis : window);

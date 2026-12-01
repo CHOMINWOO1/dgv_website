@@ -143,33 +143,47 @@
   function renderTeam(){
     const month=$("month").value,start=new Date(month+"-01T00:00:00Z"),count=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
     teamDays=new Map();
+    const recordedDates=new Set(),recordedEmployees=new Set();
     // The shared selected employee and ledger filter never narrow this calendar.
-    for(const row of state.summaries.filter(row=>!state.employees.some(employee=>employee.id===row.employee_id&&employee.payee_type==="service")))for(const day of row.daily||[]){
-      if(!day.date.startsWith(month)||!(day.rawCount||day.checkIn||day.checkOut||day.actualSeconds||day.isOpen))continue;
-      if(!teamDays.has(day.date))teamDays.set(day.date,[]);
-      teamDays.get(day.date).push({employee_id:row.employee_id,name:row.name,device_user_id:row.device_user_id,day});
+    for(const row of state.summaries.filter(row=>!state.employees.some(employee=>employee.id===row.employee_id&&employee.payee_type==="service"))){
+      const restDays=app.payrollRestDays(row,app.runFor(row.employee_id));
+      for(const day of row.daily||[]){
+        if(!day.date.startsWith(month))continue;
+        const rest=restDays.get(day.date);
+        const recorded=day.rawCount||day.checkIn||day.checkOut||day.actualSeconds||day.isOpen;
+        if(!recorded&&!rest)continue;
+        if(recorded){
+          recordedDates.add(day.date);
+          recordedEmployees.add(row.employee_id);
+        }
+        if(!teamDays.has(day.date))teamDays.set(day.date,[]);
+        teamDays.get(day.date).push({employee_id:row.employee_id,name:row.name,device_user_id:row.device_user_id,day,rest});
+      }
     }
-    for(const entries of teamDays.values())entries.sort((a,b)=>a.name.localeCompare(b.name));
-    if(teamMonth!==month||!teamDate.startsWith(month))teamDate=app.today().startsWith(month)?app.today():[...teamDays.keys()].sort()[0]||month+"-01";
+    for(const entries of teamDays.values())entries.sort((a,b)=>Number(!!a.rest)-Number(!!b.rest)||a.name.localeCompare(b.name));
+    if(teamMonth!==month||!teamDate.startsWith(month))teamDate=app.today().startsWith(month)?app.today():[...recordedDates].sort()[0]||[...teamDays.keys()].sort()[0]||month+"-01";
     teamMonth=month;
-    const employees=new Set([...teamDays.values()].flat().map(entry=>entry.employee_id));
-    $("teamMonthSummary").textContent=`${month} · 기록 ${employees.size}명 / ${employees.size} nhân viên`;
+    $("teamMonthSummary").textContent=`${month} · 기록 ${recordedEmployees.size}명 / ${recordedEmployees.size} nhân viên`;
     let html=["일 / CN","월 / T2","화 / T3","수 / T4","목 / T5","금 / T6","토 / T7"].map(label=>`<div class="team-weekday">${label}</div>`).join("")+ '<span class="team-spacer"></span>'.repeat(start.getUTCDay());
     for(let dayNumber=1;dayNumber<=count;dayNumber++){
-      const date=month+"-"+String(dayNumber).padStart(2,"0"),entries=teamDays.get(date)||[],minutes=entries.reduce((sum,entry)=>sum+Number(entry.day.minutes||0),0);
-      const description=entries.map(entry=>`${entry.name} ${hours(entry.day.minutes)}${entry.day.isOpen?" 퇴근 대기":""}`).join(", ");
-      html+=`<button type="button" class="team-date ${date===teamDate?"selected":""} ${date===app.today()?"today":""}" data-team-date="${date}" aria-pressed="${date===teamDate}" aria-label="${esc(date+" · "+(description||"근무 기록 없음"))}"><span class="team-date-number">${dayNumber}</span>${entries.length?`<span class="team-day-total">${entries.length}명 · ${hours(minutes)}</span><span class="team-people">${entries.slice(0,3).map(entry=>`<span><b>${esc(entry.name)}</b><small>${hours(entry.day.minutes)}${entry.day.isOpen?" · 대기":""}</small></span>`).join("")}${entries.length>3?`<small class="team-more">+${entries.length-3}명 더 보기</small>`:""}</span>`:'<span class="team-day-empty">—</span>'}</button>`;
+      const date=month+"-"+String(dayNumber).padStart(2,"0"),entries=teamDays.get(date)||[];
+      const recorded=entries.filter(entry=>!entry.rest),restCount=entries.length-recorded.length;
+      const minutes=recorded.reduce((sum,entry)=>sum+Number(entry.day.minutes||0),0);
+      const daySummary=[recorded.length?`${recorded.length}명 · ${hours(minutes)}`:"",restCount?`휴무 ${restCount}명`:""].filter(Boolean).join(" · ");
+      const status=({day,rest})=>rest?(rest.isUnpaid?"무급 휴무":"휴무"):`${hours(day.minutes)}${day.isOpen?" · 대기":""}`;
+      const description=entries.map(entry=>`${entry.name} ${status(entry)}`).join(", ");
+      html+=`<button type="button" class="team-date ${date===teamDate?"selected":""} ${date===app.today()?"today":""}" data-team-date="${date}" aria-pressed="${date===teamDate}" aria-label="${esc(date+" · "+(description||"근무 기록 없음"))}"><span class="team-date-number">${dayNumber}</span>${entries.length?`<span class="team-day-total">${daySummary}</span><span class="team-people">${entries.slice(0,3).map(entry=>`<span><b>${esc(entry.name)}</b><small>${esc(status(entry))}</small></span>`).join("")}${entries.length>3?`<small class="team-more">+${entries.length-3}명 더 보기</small>`:""}</span>`:'<span class="team-day-empty">—</span>'}</button>`;
     }
     $("teamCalendar").innerHTML=html;renderTeamDay();
   }
   function renderTeamDay(){
     const entries=teamDays.get(teamDate)||[];
     $("teamDayTitle").textContent=teamDate+" · 직원별 근무 / Chấm công theo nhân viên";
-    $("teamDayRows").innerHTML=entries.map(({employee_id,name,device_user_id,day})=>{
+    $("teamDayRows").innerHTML=entries.map(({employee_id,name,device_user_id,day,rest})=>{
       const intervals=day.workIntervals||[],stamp=value=>value.slice(0,10)===teamDate?value.slice(11,19):value.slice(5,19).replace("T"," ");
       const pairs=intervals.map(interval=>`<span class="work-pair">${esc(stamp(interval.start))} → ${esc(stamp(interval.end))}</span>`).join("");
       const pending=day.openCheckIn?`<span class="muted">${esc(stamp(day.openCheckIn))} 출근 · 퇴근 대기 / Chờ giờ ra</span>`:"";
-      return `<tr data-team-row="${esc(employee_id)}"><td><strong>${esc(name)}</strong><span class="muted">ID ${esc(device_user_id)}</span></td><td>${pairs||'<span class="muted">완료 구간 없음 / Chưa có cặp hoàn tất</span>'}${pending}</td><td><strong>${hours(day.minutes)}</strong></td><td><span class="badge ${["missing","ambiguous","in_progress"].includes(day.attendanceStatus)?"warn":""}">${esc(attendanceLabel(day))}</span></td><td><button class="quiet" data-team-employee="${esc(employee_id)}">직원 상세 / Chi tiết</button></td></tr>`;
+      return `<tr data-team-row="${esc(employee_id)}"><td><strong>${esc(name)}</strong><span class="muted">ID ${esc(device_user_id)}</span></td><td>${rest?"—":(pairs||'<span class="muted">완료 구간 없음 / Chưa có cặp hoàn tất</span>')+pending}</td><td><strong>${rest?"—":hours(day.minutes)}</strong></td><td><span class="badge ${["missing","ambiguous","in_progress"].includes(day.attendanceStatus)?"warn":""}">${esc(rest?.label??attendanceLabel(day))}</span></td><td><button class="quiet" data-team-employee="${esc(employee_id)}">직원 상세 / Chi tiết</button></td></tr>`;
     }).join("")||'<tr><td colspan="5" class="empty">이 날짜에 수신된 출퇴근 기록이 없습니다. / Chưa có chấm công ngày này.</td></tr>';
   }
   function renderDetail(){

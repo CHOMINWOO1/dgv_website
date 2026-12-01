@@ -38,6 +38,12 @@
       ||Boolean($("taxPreview")&&!$("taxPreview").hidden)||$("rangeExport")?.disabled===false
       ||Boolean(document.activeElement?.matches("input,textarea,select"));
   }
+  function restCalculationDateChanged() {
+    return state.calculatedOn && $("month").value >= state.calculatedOn.slice(0,7) && state.calculatedOn !== today();
+  }
+  function checkCalculationDate() {
+    if(restCalculationDateChanged())throw new Error("날짜가 바뀌었습니다. 급여를 새로고침하고 다시 확인해 주세요. / Đã sang ngày mới. Tải lại và kiểm tra lương.");
+  }
   async function checkForUpdates() {
     if(document.hidden||$("payrollApp").hidden||!state.loaded||state.busy||polling)return;
     polling=true;const generation=loadGeneration;
@@ -46,9 +52,10 @@
       if(generation!==loadGeneration||!state.loaded||$("payrollApp").hidden)return;
       const current=await revision();
       if(generation!==loadGeneration||!state.loaded||$("payrollApp").hidden||document.hidden||state.busy)return;
-      if(current===state.revision){if(refreshFailed)refreshNotice("");return;}
+      const dateChanged=restCalculationDateChanged();
+      if(current===state.revision&&!dateChanged){if(refreshFailed)refreshNotice("");return;}
       if(hasActiveWork()){
-        refreshNotice("새 출퇴근·급여 기록이 있습니다. 입력·미리보기는 유지했습니다. 작업을 마친 뒤 새로고침하세요. / Có dữ liệu mới. Đã giữ nội dung đang nhập hoặc xem; tải lại sau khi hoàn tất.");
+        refreshNotice(dateChanged ? "날짜가 바뀌었습니다. 작업을 마친 뒤 새로고침해 휴무를 다시 집계하세요. / Đã sang ngày mới. Tải lại sau khi hoàn tất để cập nhật ngày nghỉ." : "새 출퇴근·급여 기록이 있습니다. 입력·미리보기는 유지했습니다. 작업을 마친 뒤 새로고침하세요. / Có dữ liệu mới. Đã giữ nội dung đang nhập hoặc xem; tải lại sau khi hoàn tất.");
         return;
       }
       await task(async()=>{
@@ -56,7 +63,7 @@
         // replacing any editable fields or a report's reviewed snapshot.
         if(hasActiveWork())return;
         await load();
-        if(state.loaded)refreshNotice("새 출퇴근·급여 기록을 반영했습니다. / Đã cập nhật chấm công và lương mới.");
+        if(state.loaded)refreshNotice(dateChanged ? "새 날짜 기준으로 급여를 갱신했습니다. / Đã cập nhật lương theo ngày mới." : "새 출퇴근·급여 기록을 반영했습니다. / Đã cập nhật chấm công và lương mới.");
       });
     } catch(error) {
       if(generation!==loadGeneration||$("payrollApp").hidden)return;
@@ -131,11 +138,12 @@
       if(generation!==loadGeneration||$("payrollApp").hidden)return;
       if (before !== after) continue;
       const effectiveDays=window.DGV_PAYROLL_RULES?.buildEffectiveDays({month,employees,terms,days,conversions})||days;
-      Object.assign(state,{employees,terms,records,days,effectiveDays,runs,payments,imports,conversions,...extra,revision:before,loaded:true});
+      const calculatedOn=today();
+      Object.assign(state,{employees,terms,records,days,effectiveDays,runs,payments,imports,conversions,...extra,revision:before,calculatedOn,loaded:true});
       const calculationEmployees=window.DGV_PAYROLL_CONVERSIONS?.historicalEmployees(employees,conversions,month)||employees;
-      let summaries = core.summarizeMonth({month,employees:calculationEmployees,terms,records,days:effectiveDays,today:today()});
-      if(window.DGV_PAYROLL_RULES) summaries=DGV_PAYROLL_RULES.extendSummaries({month,employees:calculationEmployees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,yearToDateRuns:state.historyRuns||[],today:today()});
-      if(window.DGV_PAYROLL_CONVERSIONS)summaries=DGV_PAYROLL_CONVERSIONS.extendSummaries({month,employees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,today:today()});
+      let summaries = core.summarizeMonth({month,employees:calculationEmployees,terms,records,days:effectiveDays,today:calculatedOn});
+      if(window.DGV_PAYROLL_RULES) summaries=DGV_PAYROLL_RULES.extendSummaries({month,employees:calculationEmployees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,yearToDateRuns:state.historyRuns||[],today:calculatedOn});
+      if(window.DGV_PAYROLL_CONVERSIONS)summaries=DGV_PAYROLL_CONVERSIONS.extendSummaries({month,employees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,today:calculatedOn});
       state.summaries = summaries.map((row) => {
         const employee=employees.find(e=>e.id===row.employee_id), validExit=employee?.employment_status==='terminated'&&/^\d{4}-\d{2}-\d{2}$/.test(employee.termination_date||'')&&employee.termination_date<dates.end;
         if(row.active===false && !row.daily.some((day)=>day.checkIn) && !runs.some((run)=>run.employee_id===row.employee_id) && !(validExit&&(['monthly_net','employment_segments','hourly_actual'].includes(row.settlementMode)||row.baseAmount===0))) return {...row,baseAmount:null,unresolved:row.unresolved+1,attendanceUnresolved:row.attendanceUnresolved+1,issues:[...row.issues,"비활성 직원입니다. 직원 정보에서 재직 상태를 확인하세요. / Nhân viên ngừng làm việc, kiểm tra trạng thái."]};
@@ -149,11 +157,19 @@
     }
     throw new Error("다른 작업으로 자료가 변경되고 있습니다. 잠시 후 새로고침해 주세요. / Dữ liệu đang thay đổi, vui lòng tải lại.");
   }
-  function estimatedPay(row) {
+  function unroundedEstimate(row) {
     if (row.baseAmount == null) return row.hourlyCompletedShiftEstimate ?? null;
     if (row.unpaidRestDeduction && row.unpaidRestDeduction.amount == null) return null;
     return Number(row.baseAmount) + Number(row.statutoryAmount || 0) + Number(row.monthlyExtraAmount || 0)
       - (row.unpaidRestDeduction?.amount || 0);
+  }
+
+  function estimatedPayRounding(row) {
+    return DGV_PAYROLL_RULES.roundMonthlyPay($("month").value,unroundedEstimate(row));
+  }
+  function estimatedPay(row) {
+    const estimate=unroundedEstimate(row);
+    return DGV_PAYROLL_RULES.roundMonthlyPay($("month").value,estimate)?.total ?? estimate;
   }
 
   function ledgerWorkTime(row) {
@@ -178,7 +194,7 @@
     return `${hours(row.hourlyActualMinutes ?? row.minutes)}<span class="muted">${row.workedDays}일 / ngày</span>`;
   }
 
-  function ledgerConversionPay(shown) {
+  function ledgerConversionPay(shown, rounding) {
     const totals = new Map();
     for (const segment of shown.conversionSegments || []) {
       const type = segment.type;
@@ -190,6 +206,7 @@
     }
     const parts = [...totals].map(([type, amount]) =>
       `${type === "part_time" ? "파트타임 / Bán thời gian" : "정규직 / Toàn thời gian"} ${money(amount)} VND`);
+    if(rounding?.amount)parts.push(`반올림 / Làm tròn ${rounding.amount>0?"+":""}${money(rounding.amount)} VND`);
     return `<span class="muted" data-testid="ledger-conversion-pay-breakdown">${parts.join("<br />")}</span>`;
   }
 
@@ -209,7 +226,7 @@
       const shown = run?.snapshot ?? row;
       const estimate = estimatedPay(row);
       const completedOnly = !run && row.hourlyCompletedShiftEstimate != null;
-      const conversionPay = ledgerConversionPay(shown);
+      const conversionPay = ledgerConversionPay(shown,run ? shown.payRounding : estimatedPayRounding(row));
       const amountLabel = conversionPay
         ? (run ? "급여월 합계 · 확정 / Tổng tháng đã chốt" : "급여월 합계 · 예상 / Tổng tháng dự kiến")
         : (run ? "확정 / Đã chốt" : completedOnly ? "완료 근무 예상 / Dự kiến theo ca đã hoàn tất" : "계산 급여 / Lương dự kiến");
@@ -227,21 +244,43 @@
     window.DGV_PAYROLL_ADVANCED?.render();
     window.DGV_PAYROLL_WORKSPACE?.render();window.DGV_PAYROLL_SERVICES?.render();
   }
+  function payrollRestDays(row,run) {
+    const deduction=run?run.snapshot?.unpaidRestDeduction:row.unpaidRestDeduction;
+    const counted=new Set(deduction?.countedDates),unpaid=new Set(deduction?.dates);
+    const labels=new Map();
+    if(!counted.size)return labels;
+    for(const day of row.daily||[]){
+      if(!counted.has(day.date)||day.attendanceStatus!=="no_record"||day.rawCount||day.actualSeconds||
+        day.checkIn||day.checkOut||day.isOpen||day.openCheckIn||day.issues?.length||
+        day.dayType==="paid_leave"||day.dayType==="holiday")continue;
+      const isUnpaid=unpaid.has(day.date);
+      labels.set(day.date,{isUnpaid,label:isUnpaid?"무급 휴무 / Nghỉ không lương":"휴무 / Nghỉ"});
+    }
+    return labels;
+  }
   function renderDetail() {
     reviewDirty=false;
     const row = selected(); $("employeeDetail").hidden = !row; if (!row) return;
     const run = runFor(row.employee_id), shown = run?.snapshot?.daily ? run.snapshot : row;
+    const restDays=payrollRestDays(row,run);
     $("detailTitle").textContent = `${row.name} · ID ${row.device_user_id}`;
     $("detailSummary").innerHTML = `지각 / Muộn <strong>${hours(shown.lateMinutes)}</strong> · 조퇴 / Về sớm <strong>${hours(shown.earlyMinutes)}</strong> · 추가 / Thêm <strong>${hours(shown.extraMinutes)}</strong><br /><span class="muted">내부 시간 비교 / Đối chiếu nội bộ: ${(shown.balanceMinutes||0)<0?"−":"+"}${hours(shown.balanceMinutes)} · 급여에 자동 반영하지 않음 / Không tự áp dụng vào lương${run?"<br />확정 당시 계산 내역입니다. / Hiển thị bản tính tại thời điểm chốt.":""}</span>`;
     const month = $("month").value, start = new Date(`${month}-01T00:00:00Z`), count = new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
     let calendar = ["일 / CN","월 / T2","화 / T3","수 / T4","목 / T5","금 / T6","토 / T7"].map((day)=>`<div class="weekday">${day}</div>`).join("") + '<span></span>'.repeat(start.getUTCDay());
     for (let day=1;day<=count;day++) {
       const date = `${month}-${String(day).padStart(2,"0")}`, daily = row.daily.find((item)=>item.date===date), schedule = (state.effectiveDays||state.days).find((item)=>item.employee_id===row.employee_id&&item.work_date===date);
-      const label = daily?.attendanceStatus==="in_progress"?"근무 중 / Đang làm":daily?.attendanceStatus==="missing"?"출퇴근 누락 / Thiếu giờ":daily?.attendanceStatus==="ambiguous"?"기록 불일치 / Không khớp":daily?.minutes?hours(daily.minutes):schedule?.day_type&&schedule.day_type!=="work"?typeLabels[schedule.day_type]:daily?.attendanceStatus==="no_record"?"기록 없음 / Chưa có":"";
-      calendar += `<button class="${daily?.issues?.length?"review":schedule?.day_type&&schedule.day_type!=="work"?"rest":""}" data-day="${date}" title="${date}">${day}<small>${esc(label)}</small></button>`;
+      const rest=restDays.get(date);
+      const label = rest?.label ?? (daily?.attendanceStatus==="in_progress"?"근무 중 / Đang làm":daily?.attendanceStatus==="missing"?"출퇴근 누락 / Thiếu giờ":daily?.attendanceStatus==="ambiguous"?"기록 불일치 / Không khớp":daily?.minutes?hours(daily.minutes):schedule?.day_type&&schedule.day_type!=="work"?typeLabels[schedule.day_type]:daily?.attendanceStatus==="no_record"?"기록 없음 / Chưa có":"");
+      const dayClass=daily?.issues?.length?"review":(rest||(schedule?.day_type&&schedule.day_type!=="work"))?"rest":"";
+      calendar += `<button class="${dayClass}" data-day="${date}" title="${date}">${day}<small>${esc(label)}</small></button>`;
     }
     $("calendar").innerHTML = calendar;
-    $("dailyBody").innerHTML = row.daily?.length ? row.daily.map((item)=>`<tr data-work-date="${esc(item.date)}"><td>${esc(item.date)}</td><td>${esc(item.checkIn?.slice(11,16)||"—")}</td><td>${esc(item.checkOut ? (item.checkOut.slice(0,10)!==item.date?item.checkOut.slice(5,10)+" ":"")+item.checkOut.slice(11,16) : "—")}${item.openCheckIn?`<span class="muted">${esc(item.openCheckIn.slice(11,16))} 출근 · ${item.attendanceStatus==="in_progress"?"퇴근 대기 / Chờ giờ ra":"퇴근 누락 / Thiếu giờ ra"}</span>`:""}</td><td>${hours(item.minutes)}</td><td>${hours(item.lateMinutes)}</td><td>${hours(item.earlyMinutes)}</td><td>${hours(item.extraMinutes)}</td><td style="white-space:normal;min-width:190px"><strong>${esc(attendanceText(item))}</strong>${[...(item.issues||[]),...(item.warnings||[])].length?`<span class="muted">${esc([...new Set([...(item.issues||[]),...(item.warnings||[])])].join(" · "))}</span>`:""}</td></tr>`).join("") : '<tr><td colspan="8" class="empty">이 달의 근무기록이 없습니다. / Chưa có chấm công tháng này.</td></tr>';
+    $("dailyBody").innerHTML = row.daily?.length ? row.daily.map(item=>{
+      const rest=restDays.get(item.date);
+      const warnings=(item.warnings||[]).filter((warning,index)=>!rest||item.warningCodes?.[index]!=="missing");
+      const notes=[...new Set([...(item.issues||[]),...warnings])];
+      return `<tr data-work-date="${esc(item.date)}"><td>${esc(item.date)}</td><td>${esc(item.checkIn?.slice(11,16)||"—")}</td><td>${esc(item.checkOut ? (item.checkOut.slice(0,10)!==item.date?item.checkOut.slice(5,10)+" ":"")+item.checkOut.slice(11,16) : "—")}${item.openCheckIn?`<span class="muted">${esc(item.openCheckIn.slice(11,16))} 출근 · ${item.attendanceStatus==="in_progress"?"퇴근 대기 / Chờ giờ ra":"퇴근 누락 / Thiếu giờ ra"}</span>`:""}</td><td>${rest?"—":hours(item.minutes)}</td><td>${hours(item.lateMinutes)}</td><td>${hours(item.earlyMinutes)}</td><td>${hours(item.extraMinutes)}</td><td style="white-space:normal;min-width:190px"><strong>${esc(rest?.label??attendanceText(item))}</strong>${notes.length?`<span class="muted">${esc(notes.join(" · "))}</span>`:""}</td></tr>`;
+    }).join("") : '<tr><td colspan="8" class="empty">이 달의 근무기록이 없습니다. / Chưa có chấm công tháng này.</td></tr>';
     const terms = state.terms.filter((term)=>term.employee_id===row.employee_id).sort((a,b)=>b.effective_from.localeCompare(a.effective_from));
     const partTime=state.employees.find(employee=>employee.id===row.employee_id)?.employment_type==="part_time";
     $("termsList").innerHTML = terms.length ? terms.slice(0,5).map((term)=>`<div class="term-row"><strong>${payLabels[term.pay_type]} · ${money(term.rate)} VND</strong><div class="muted">${esc(term.effective_from)}부터 / Từ${partTime&&term.pay_type==="hourly"?" · 실제 근무시간 기준 / Theo giờ thực làm":" · "+esc(term.shift_start.slice(0,5))+"–"+esc(term.shift_end.slice(0,5))}<br />${partTime?"휴게 자동 차감 없음 / Không tự trừ giờ nghỉ":"휴게 / Nghỉ "+esc(term.break_start.slice(0,5))+"–"+esc(term.break_end.slice(0,5))}</div></div>`).join("") : '<p class="notice error">급여조건을 먼저 등록해 주세요. / Thêm điều kiện lương trước.</p>';
@@ -320,6 +359,7 @@
     notice(`저장 완료: 신규 ${saved.inserted_count}건, 중복 ${Number(saved.duplicate_count)+preview.duplicates}건 건너뜀. / Đã lưu ${saved.inserted_count} mới, bỏ qua ${Number(saved.duplicate_count)+preview.duplicates} trùng.`);
   }
   function draft() {
+    checkCalculationDate();
     const row=selected();
     const allowances=Number($("allowances")?.value), manualDeductions=Number($("deductions")?.value);
     const manual = !!row && row.attendanceUnresolved === 0 && row.compensationUnresolved > 0;
@@ -346,11 +386,13 @@
     if(row.settlementMode==="monthly_net"&&(monthlyExtra?.amount==null||monthlyExtra?.hourlyRate==null))throw new Error("월 기준시간과 기본급을 확인해 주세요. / Kiểm tra giờ chuẩn tháng và lương cơ bản.");
     const monthlyExtraAmount=monthlyExtra?.amount??Number(row.monthlyExtraAmount||0);
     const monthlyExtraHourlyRate=monthlyExtra?.hourlyRate??row.monthlyExtraHourlyRate;
-    const total=baseAmount+statutoryAmount+monthlyExtraAmount+allowances-deductions;
-    if (total<0) throw new Error("공제가 급여보다 클 수 없습니다. / Khấu trừ vượt quá lương.");
+    const unroundedTotal=baseAmount+statutoryAmount+monthlyExtraAmount+allowances-deductions;
+    if (unroundedTotal<0) throw new Error("공제가 급여보다 클 수 없습니다. / Khấu trừ vượt quá lương.");
+    const payRounding=DGV_PAYROLL_RULES.roundMonthlyPay($("month").value,unroundedTotal);
+    const total=payRounding?.total ?? unroundedTotal;
     const note=$("adjustmentNote").value.trim();
     if ((allowances||manualDeductions)&&!note) throw new Error("수당·공제 근거를 입력해 주세요. / Nhập căn cứ phụ cấp và khấu trừ.");
-    return {row,allowances,manualDeductions,unpaidRestDeduction,deductions,total,note,baseAmount,manual,reviewedReason,statutoryAmount,monthlyExtraAmount,monthlyExtraHourlyRate,monthlyExtraBasisAmount:monthlySalaryBasis.salaryBasisAmount??baseAmount,monthlyExtraBasisMinutes:monthlySalaryBasis.salaryBasisMinutes??row.monthlyPlannedMinutes};
+    return {row,allowances,manualDeductions,unpaidRestDeduction,deductions,payRounding,total,note,baseAmount,manual,reviewedReason,statutoryAmount,monthlyExtraAmount,monthlyExtraHourlyRate,monthlyExtraBasisAmount:monthlySalaryBasis.salaryBasisAmount??baseAmount,monthlyExtraBasisMinutes:monthlySalaryBasis.salaryBasisMinutes??row.monthlyPlannedMinutes};
   }
   function exportLedger() {
     if (!state.loaded) return;
@@ -397,7 +439,7 @@
       const run=runFor(state.selected),form=$("paymentForm"),employee=state.employees.find(e=>e.id===state.selected);form.reset();form.dataset.employeeId=employee.id;form.dataset.month=$("month").value;form.dataset.runId=run?.id||"";field(form,"paid_on").value=today();field(form,"paid_on").max=today();field(form,"amount").max=String(run?Math.max(0,totalFor(run)-paidFor(run)):999999999999);field(form,"method").value=employee.payment_method==="bank"?"bank":"cash";$("paymentContext").textContent=employee.name+" · "+$("month").value+" · "+(run?"확정 급여 지급 / Trả lương đã chốt":"조기·수시 지급 · 월말 정산에 반영 / Tạm ứng, trả linh hoạt; trừ khi chốt tháng");state.paymentRequest=crypto.randomUUID();openDialog("paymentDialog");
     }
   });
-  $("reviewArea").addEventListener("input",()=>{reviewDirty=true;try{const values=draft();$("draftTotal").textContent=money(values.total)+" VND";window.DGV_PAYROLL_ADVANCED?.renderMonthlyDraft(values);}catch{$("draftTotal").textContent="입력 확인 / Kiểm tra";}});
+  $("reviewArea").addEventListener("input",()=>{reviewDirty=true;try{const values=draft();$("draftTotal").textContent=money(values.total)+" VND";window.DGV_PAYROLL_ADVANCED?.renderMonthlyDraft(values);}catch{$("draftTotal").textContent="입력 확인 / Kiểm tra";window.DGV_PAYROLL_ADVANCED?.renderMonthlyDraft(null);}});
   $("employeeForm").addEventListener("submit",(event)=>{event.preventDefault();task(async()=>{
     const form=event.currentTarget||$("employeeForm"); // event.currentTarget can be cleared after await in task.
     const values={name:field(form,"name").value.trim(),device_user_id:field(form,"device_user_id").value.trim(),active:field(form,"active").checked,...window.DGV_PAYROLL_ADVANCED?.employeeValues(form)};
@@ -448,11 +490,13 @@
     await result(db.from("payroll_days").upsert(values,{onConflict:"employee_id,work_date"}));$("dayDialog").close();await load();notice("근무일을 저장했습니다. 원본 기록은 보존됩니다. / Đã lưu, giữ nguyên bản gốc.");
   });});
   $("confirmForm").addEventListener("submit",(event)=>{event.preventDefault();task(async()=>{
+    checkCalculationDate();
     const values=state.confirmation;if(!values)throw new Error("검토 내용을 다시 확인해 주세요. / Vui lòng kiểm tra lại.");
-    const snapshot=window.DGV_PAYROLL_ADVANCED?.reviewSnapshot(values)||{...values.row,adjustmentNote:values.note,calculationVersion:2};
+    const snapshot=window.DGV_PAYROLL_ADVANCED?.reviewSnapshot(values)||{...values.row,...(values.payRounding?{payRounding:values.payRounding}:{}),adjustmentNote:values.note,calculationVersion:2};
     if(values.manual){snapshot.originalUnresolved=values.row.unresolved;snapshot.unresolved=0;snapshot.reviewedBase={amount:values.baseAmount,reason:values.reviewedReason};}
     if(window.DGV_PAYROLL_ADVANCED)await DGV_PAYROLL_ADVANCED.recordReview(values,snapshot);
-    await result(db.rpc("payroll_finalize",{p_employee_id:values.row.employee_id,p_month:values.month+"-01",p_base_amount:values.baseAmount,p_allowances:values.allowances+values.statutoryAmount+values.monthlyExtraAmount,p_deductions:values.deductions,p_snapshot:snapshot,p_expected_revision:values.revision}));
+    const rounding=values.payRounding?.amount ?? 0;
+    await result(db.rpc("payroll_finalize",{p_employee_id:values.row.employee_id,p_month:values.month+"-01",p_base_amount:values.baseAmount,p_allowances:values.allowances+values.statutoryAmount+values.monthlyExtraAmount+Math.max(0,rounding),p_deductions:values.deductions+Math.max(0,-rounding),p_snapshot:snapshot,p_expected_revision:values.revision}));
     state.confirmation=null;$("confirmDialog").close();await load();notice("급여를 확정했습니다. 실제 지급은 별도로 기록해 주세요. / Đã chốt lương. Ghi thanh toán riêng.");
   });});
   $("paymentForm").addEventListener("submit",(event)=>{event.preventDefault();task(async()=>{
@@ -472,7 +516,7 @@
   setInterval(checkForUpdates,30000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkForUpdates();});
   window.addEventListener("focus",()=>void checkForUpdates());
-  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,estimatedPay,paymentMatches,paymentsFor,paidForEmployee};
+  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,payrollRestDays,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,estimatedPay,estimatedPayRounding,paymentMatches,paymentsFor,paidForEmployee};
   const startPayroll=async()=>{try{await QRStaff.requireLogin({roles:["admin"],preferredRole:"admin"});await DGV.requireAuth({roles:["admin"]});$("payrollApp").hidden=false;await task(load);}catch(error){$("pageError").textContent=messageOf(error);$("pageError").hidden=false;}};
   // Register advanced UI/report modules before even a cached session can load
   // the ledger; otherwise fast responses can skip their data and rendering.

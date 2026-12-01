@@ -338,13 +338,14 @@ contention is outside the isolated PGlite test runtime.
 
 ## Monthly net settlement term versions
 
-For unfinalized full-time monthly payroll from November 2026 onward, each
-employee chooses four rest dates per calendar month. Record the agreed dates
-in the employee calendar as rest or unpaid leave. After each date ends in
-Vietnam, the payroll summary counts it if there is no work or unresolved
-attendance on that date. Public holidays, paid leave and unmarked dates do
-not consume the allowance. The employee's monthly calculation shows the count
-and the dates and amount of any deduction.
+For unfinalized full-time monthly-net payroll from November 2026 onward, a
+past date with no attendance during the employee's eligible monthly period
+counts as a rest day once the date ends in Vietnam. The first four rest dates
+each payroll month are paid. Work, including a completed overnight shift
+that crosses into the date, and unresolved attendance retain their original
+status. Public holidays and designated paid leave keep their own categories.
+Payroll shows the count, affected dates and deduction amount. The calendar
+classification leaves source punches and saved schedule records intact.
 
 The full-month standard is the average regular daily shift (after the scheduled
 break) multiplied by the number of calendar days minus four. Hire, termination
@@ -357,6 +358,15 @@ once alongside any manual deductions. Full-time net overtime still uses the
 
 The weekday-based scheduling and hourly-rate examples below describe earlier
 payroll periods. Finalized runs display the amounts recorded in their snapshots.
+
+From the November 2026 payroll month, staff monthly pay is rounded to the
+nearest 10,000 VND after combining earnings, allowances and deductions. This
+applies to full-time, part-time and mixed employment. A remainder of 5,000 VND
+rounds up. For example, 6,249,200 VND becomes 6,250,000 VND and 6,244,900 VND
+becomes 6,240,000 VND. Subtract payments already made from the rounded total
+to determine the remaining balance. The payroll detail and new confirmed
+snapshots retain the amount before rounding, the signed difference and the
+rounded total.
 
 `20261029021538_hana_payroll_monthly_net.sql` adds three versioned term fields.
 `20261029023034_hana_payroll_derived_monthly_rate.sql` removes the separate-rate
