@@ -30,8 +30,10 @@ function fullRecords({ month = "2026-10", employees = [employee], terms = [term]
 }
 const calculate = (more = {}) => rules.extendSummaries({ month: "2026-10", employees: [employee], terms: [term], days: [], records: fullRecords(),
   rules: [], today: "2026-11-01", yearToDateRuns: [], ...more })[0];
+const novemberRestDays = ["01", "08", "15", "22"].map(date => day(`2026-11-${date}`, "rest"));
+const novemberRecords = changes => fullRecords({ month: "2026-11", days: novemberRestDays, changes });
 
-// October has four Sundays, November has five: never a fixed 26-day/208-hour divisor.
+// Historical months keep weekly schedules; November uses calendar days minus four.
 let report = calculate();
 assert.equal(report.settlementMode, "monthly_net");
 assert.equal(report.monthlyPlannedMinutes, 216 * 60);
@@ -45,13 +47,17 @@ assert.equal(report.monthlyReadyToFinalize, true);
 assert.equal(report.monthlyExpectedPayDate, "2026-11-05");
 assert.equal(report.scheduleDefaultUsed, true);
 assert.equal(report.daily.length, 31);
-report = calculate({ month: "2026-11", records: fullRecords({ month: "2026-11" }), today: "2026-12-01" });
-assert.equal(report.monthlyPlannedMinutes, 200 * 60);
-assert.equal(report.monthlyActualMinutes, 200 * 60);
+assert.equal(report.unpaidRestDeduction, undefined);
+report = calculate({ month: "2026-11", days: novemberRestDays, records: novemberRecords(), today: "2026-12-01" });
+assert.equal(report.monthlyPlannedMinutes, 208 * 60);
+assert.equal(report.monthlyActualMinutes, 208 * 60);
+assert.equal(report.daily.find(row => row.date === "2026-11-29").dayType, "work");
+assert.deepEqual(plain(report.unpaidRestDeduction.countedDates), novemberRestDays.map(row => row.work_date));
+assert.equal(report.unpaidRestDeduction.amount, 0);
 assert.equal(report.monthlyExtraHourlyRate, 30000);
 assert.equal(report.monthlyExtraRateSource, "fixed_full_time_rate");
 assert.equal(report.unresolved, 0);
-report = calculate({ month: "2026-11", records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:30" } } }), today: "2026-12-01" });
+report = calculate({ month: "2026-11", days: novemberRestDays, records: novemberRecords({ "2026-11-02": { end: "20:30" } }), today: "2026-12-01" });
 assert.equal(report.monthlyExtraAmount, 15000, "November pays 30,000 VND per rounded hour on the month's positive net minutes");
 assert.equal(report.monthlyExtraMinutes, 30);
 assert.equal(report.monthlyExtraPaidMinutes, 30);
@@ -63,7 +69,7 @@ assert.equal(novemberExtraLine.rate, 30000);
 assert.equal(novemberExtraLine.rawAmount, 15000);
 assert.equal(novemberExtraLine.amount, 15000);
 assert.deepEqual(plain(rules.calculateMonthlyExtra({
-  baseAmount: 8000000, plannedMinutes: 200 * 60, extraMinutes: 1, salaryBasisAmount: 30000, salaryBasisMinutes: 60,
+  baseAmount: 8000000, plannedMinutes: 208 * 60, extraMinutes: 1, salaryBasisAmount: 30000, salaryBasisMinutes: 60,
 })), { hourlyRate: 30000, amount: 500 }, "reviewed base and plan do not change the fixed rate");
 assert.equal(rules.fullTimeExtraHourlyRate("2026-10", "full_time"), null);
 assert.equal(rules.fullTimeExtraHourlyRate("2026-11", "full_time"), 30000);
@@ -75,10 +81,10 @@ for (const [actual, expected] of [[0, 0], [19, 0], [20, 30], [29, 30], [30, 30],
 }
 
 for (const [secondEnd, actualExtra, paidExtra] of [["20:09", 19, 0], ["20:10", 20, 30], ["20:39", 49, 30], ["20:40", 50, 60]]) {
-  report = calculate({ month: "2026-11", today: "2026-12-01",
-    records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:10" }, "2026-11-03": { end: secondEnd } } }),
+  report = calculate({ month: "2026-11", today: "2026-12-01", days: novemberRestDays,
+    records: novemberRecords({ "2026-11-02": { end: "20:10" }, "2026-11-03": { end: secondEnd } }),
   });
-  assert.equal(report.monthlyActualMinutes, 200 * 60 + actualExtra);
+  assert.equal(report.monthlyActualMinutes, 208 * 60 + actualExtra);
   assert.equal(report.monthlyBalanceMinutes, actualExtra);
   assert.equal(report.monthlyExtraMinutes, actualExtra);
   assert.equal(report.monthlyExtraPaidMinutes, paidExtra);
@@ -86,13 +92,88 @@ for (const [secondEnd, actualExtra, paidExtra] of [["20:09", 19, 0], ["20:10", 2
   assert.equal(report.wageBreakdown.find((line) => line.code === "monthly_net_extra").minutes, paidExtra);
   assert.equal(report.baseAmount, 7000000);
 }
-report = calculate({ month: "2026-11", today: "2026-12-01",
-  records: fullRecords({ month: "2026-11", changes: { "2026-11-02": { end: "20:30" }, "2026-11-03": { end: "19:49" } } }),
+report = calculate({ month: "2026-11", today: "2026-12-01", days: novemberRestDays,
+  records: novemberRecords({ "2026-11-02": { end: "20:30" }, "2026-11-03": { end: "19:49" } }),
 });
 assert.equal(report.monthlyBalanceMinutes, 19);
 assert.equal(report.monthlyExtraPaidMinutes, 0, "short hours offset overtime before the monthly rounding threshold");
 assert.equal(report.baseAmount, 7000000);
 assert.equal(report.monthlyExtraAmount, 0);
+
+const reviewNovemberRest = overrides => calculate({ month: "2026-11", today: "2026-12-01", records: [], ...overrides });
+const fifthOffDay = day("2026-11-29", "rest");
+const sixthOffDay = day("2026-11-30", "unpaid_leave");
+const approvedOffDays = [...novemberRestDays, fifthOffDay, sixthOffDay];
+report = reviewNovemberRest({ days: [sixthOffDay, ...novemberRestDays, fifthOffDay,
+  day("2026-11-02", "paid_leave"), day("2026-11-03", "holiday")] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"]);
+assert.equal(report.unpaidRestDeduction.countedDates.length, 6);
+assert.equal(report.unpaidRestDeduction.amount, 538462);
+assert.equal(report.monthlyPlannedMinutes, 208 * 60, "neither excess rest nor leave changes the overtime threshold");
+assert.equal(report.baseAmount, 7000000, "deductions are separate from contractual base and overtime");
+assert.deepEqual(plain(report.unpaidRestDeduction.basis[0]), {
+  date: "2026-11-29", monthlySalary: 7000000, fullMonthPlannedMinutes: 208 * 60,
+  scheduledMinutes: 8 * 60, rawAmount: 7000000 / 26,
+});
+
+const generatedSunday = rules.createMonthSchedule({ month: "2026-11", employee, terms: [term] })
+  .find(row => row.work_date === "2026-11-29");
+const createdAt = "2026-11-01T03:00:00Z";
+const untouchedSunday = { ...generatedSunday, created_at: createdAt, updated_at: createdAt };
+report = reviewNovemberRest({ days: [...novemberRestDays, untouchedSunday, sixthOffDay] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "an untouched generated legacy weekday is not pre-agreed rest");
+report = reviewNovemberRest({ days: [...novemberRestDays, { ...untouchedSunday, updated_at: "2026-11-25T03:00:00Z" }, sixthOffDay] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a reviewed legacy entry is preserved");
+report = reviewNovemberRest({ days: [...novemberRestDays, { ...fifthOffDay, reason: "월 근무표 등록 / Lập lịch tháng" }, sixthOffDay] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a saved entry with ambiguous provenance is preserved");
+
+report = reviewNovemberRest({ days: approvedOffDays, today: "2026-11-29" });
+assert.equal(report.unpaidRestDeduction.amount, 0, "today and future dates are not yet unpaid rest");
+assert.deepEqual(plain(report.unpaidRestDeduction.pendingDates), ["2026-11-29", "2026-11-30"]);
+assert.equal(report.monthlyReadyToFinalize, false, "potential future excess days must settle before salary is finalized");
+report = reviewNovemberRest({ days: approvedOffDays, today: "2026-11-30" });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29"]);
+assert.equal(report.unpaidRestDeduction.amount, 269231);
+
+report = reviewNovemberRest({ days: [] });
+assert.deepEqual(plain(report.unpaidRestDeduction.countedDates), [], "unmarked Sundays and missing attendance do not count");
+assert.equal(report.monthlyPlannedMinutes, 208 * 60);
+assert.equal(report.unresolved, 0);
+report = reviewNovemberRest({ employees: [{ ...employee, employment_type: "part_time" }] });
+assert.equal(report.daily.find(row => row.date === "2026-11-29").dayType, "rest", "legacy monthly part-time terms retain the former calendar");
+assert.equal(report.monthlyPlannedMinutes, 250 * 60, "25 scheduled part-time days use the legacy no-break policy");
+assert.equal(report.unpaidRestDeduction, undefined);
+
+for (const records of [pair("2026-11-29", "10:00", "20:00"), [punch("2026-11-29T10:00:00")]]) {
+  report = reviewNovemberRest({ days: approvedOffDays, records });
+  assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "work or unmatched punches exclude that rest date");
+}
+const incompleteManualRest = day("2026-11-29", "rest", { check_in: "2026-11-29T10:00:00" });
+report = reviewNovemberRest({ days: [...novemberRestDays, incompleteManualRest, sixthOffDay] });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "an incomplete manual correction is attendance evidence");
+
+const directedPair = (start, end) => [{ ...punch(start), punch_type: "in" }, { ...punch(end), punch_type: "out" }];
+report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-11-28T22:00:00", "2026-11-29T01:00:00") });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "positive work extending into rest excludes that date");
+report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-11-28T22:00:00", "2026-11-29T00:00:00") });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-29", "2026-11-30"], "a prior shift ending at midnight has no work on the rest date");
+report = reviewNovemberRest({ days: approvedOffDays, records: directedPair("2026-10-31T22:00:00", "2026-11-01T01:00:00") });
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"], "prior-month work extending into the first date is not rest");
+assert.equal(report.monthlyActualMinutes, 0, "cross-month work still belongs to its original payroll month");
+
+const scheduleChange = { ...term, effective_from: "2026-11-16", shift_end: "21:00", weekly_rest_day: 3 };
+report = reviewNovemberRest({ days: approvedOffDays, terms: [term, scheduleChange] });
+assert.equal(report.monthlyPlannedMinutes, 221 * 60);
+assert.equal(report.unpaidRestDeduction.basis[0].scheduledMinutes, 9 * 60);
+assert.equal(report.unpaidRestDeduction.amount, Math.round(7000000 * 18 / 221));
+
+report = reviewNovemberRest({ employees: [{ ...employee, hire_date: "2026-11-15" }],
+  days: [...approvedOffDays, day("2026-11-26", "unpaid_leave")] });
+assert.equal(report.monthlyProration.fullPlannedMinutes, 208 * 60);
+assert.equal(report.monthlyProration.activePlannedMinutes, 6656);
+assert.equal(report.baseAmount, Math.round(7000000 * 16 / 30));
+assert.deepEqual(plain(report.unpaidRestDeduction.dates), ["2026-11-30"]);
+assert.equal(report.unpaidRestDeduction.amount, 269231);
 
 // Today's +1 hour is offset against tomorrow's -2 hours across the entire month.
 report = calculate({ records: fullRecords({ changes: { "2026-10-01": { end: "21:00" }, "2026-10-02": { end: "18:00" } } }) });
@@ -338,8 +419,9 @@ assert.equal(report.daily.find((row) => row.date === "2026-10-04").minutes, 0, "
 report = calculate({ terms: nightTerms, records: nightRecords, today: "2026-10-31" });
 assert.ok(report.daily.find((row) => row.date === "2026-10-31").issueCodes.includes("future"), "a future next-day checkout needs review even when the shift started today");
 assert.equal(report.monthlyReadyToFinalize, false);
-const november = calculate({ month: "2026-11", terms: nightTerms, records: [...nightRecords, ...fullRecords({ month: "2026-11", terms: nightTerms })], today: "2026-12-01" });
-assert.equal(november.monthlyActualMinutes, 200 * 60, "October checkout isn't paid again in November");
+const november = calculate({ month: "2026-11", terms: nightTerms, days: novemberRestDays,
+  records: [...nightRecords, ...fullRecords({ month: "2026-11", terms: nightTerms, days: novemberRestDays })], today: "2026-12-01" });
+assert.equal(november.monthlyActualMinutes, 208 * 60, "October checkout isn't paid again in November");
 const correctedDays = [day("2026-10-31", "work", { check_in: "2026-10-31T19:00:00", check_out: "2026-11-01T03:00:00", reason: "Verified overnight correction" })];
 const correctedRecords = [...fullRecords({ changes: { "2026-10-31": null } }), ...pair("2026-10-31", "19:00", "03:00", "2026-11-01")];
 report = calculate({ records: correctedRecords, days: correctedDays });

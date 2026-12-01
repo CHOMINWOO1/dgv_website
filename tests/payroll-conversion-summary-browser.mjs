@@ -66,9 +66,14 @@ try{
   });
   assert.equal(fixtures.converted.settlementMode,'employment_segments');
   assert.equal(fixtures.normal.settlementMode,'monthly_net');
-  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').plannedMinutes,7200,'real November conversion pipeline has a 120-hour full-time period');
-  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').fullMonthPlannedMinutes,12000,'the full-month base proration denominator remains 200 hours');
-  assert.equal(fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly').extraHourlyRate,30000);
+  const recalculated=fixtures.converted.conversionSegments.find(segment=>segment.kind==='monthly');
+  assert.equal(recalculated.plannedMinutes,7488,'the November 13–30 period gets 18/30 of 208 hours');
+  assert.equal(recalculated.fullMonthPlannedMinutes,12480,'November uses 30 calendar days minus four rest days');
+  assert.equal(recalculated.extraHourlyRate,30000);
+  await render(fixtures.converted);
+  assert.equal(await text('plan'),'124h 48m');
+
+  // Explicit old values exercise legacy and finalized displays independently of the live calculation.
   const monthly={from:'2026-11-13',to:'2026-11-30',type:'full_time',kind:'monthly',rate:7000000,baseAmount:4200000,extraAmount:0,minutes:5639,plannedMinutes:7200,fullMonthPlannedMinutes:12000};
   const agreed={from:'2026-11-03',to:'2026-11-12',type:'part_time',kind:'agreed',baseAmount:1700000,extraAmount:0,minutes:5255};
   const forward={...fixtures.converted,baseAmount:5900000,monthlyExtraAmount:0,monthlyPlannedMinutes:7200,monthlyActualMinutes:5639,conversionSegments:[agreed,monthly],daily:[],currentEmploymentAttendance:{from:'2026-11-13',to:'2026-11-30',type:'full_time',minutes:5639,workedDays:11,previous:[{from:'2026-11-03',to:'2026-11-12',type:'part_time',minutes:5255,workedDays:9}]}};
@@ -134,13 +139,17 @@ try{
     conversionSegments:[agreed,{...monthly,extraHourlyRate:30000,minutes:7204,extraAmount:2000}],
   };
   await render(changedLive,{...run,allowances:2000,total:5902000,snapshot:previousFixedSnapshot});
+  assert.equal(await text('plan'),'120h 0m','an archived period retains its original time basis');
   assert.equal(await text('extra'),'0h 4m');
   assert.equal(await numeric('extra-amount'),2000,'the older finalized fixed-rate calculation stays saved per minute');
-  const legacySnapshot={...fixtures.normal,employee_id:forward.employee_id};
+  const {unpaidRestDeduction,...legacyMonthly}=fixtures.normal;
+  const legacySnapshot={...legacyMonthly,employee_id:forward.employee_id,monthlyPlannedMinutes:12000,
+    monthlyBalanceMinutes:legacyMonthly.monthlyActualMinutes-12000};
   await render(changedLive,{...run,snapshot:legacySnapshot});
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),0,'legacy snapshot with no conversion data must not borrow live segments');
   assert.equal(await page.locator('#currentEmploymentAttendanceSummary').count(),0);
   assert.equal(await page.locator('#monthlyTimeSummary').count(),1,'ordinary monthly snapshot retains its existing cards');
+  assert.equal(await page.getByTestId('month-plan').innerText(),'200h 0m','an archived ordinary month retains its original time basis');
 
   await render({...forward,conversionSegments:[{...priorMonthly,kind:'agreed',plannedMinutes:undefined,fullMonthPlannedMinutes:undefined,rate:undefined}]});
   assert.equal(await page.getByTestId('conversion-period-plan').count(),0,'agreed full-time lump sum has no fabricated time/rate values');
@@ -154,7 +163,7 @@ try{
   await render(fixtures.normal);
   assert.equal(await page.locator('#conversionMonthlyTimeSummary').count(),0);
   assert.equal(await page.locator('#monthlyTimeSummary').count(),1);
-  assert.equal(await page.getByTestId('month-plan').innerText(),'200h 0m');
+  assert.equal(await page.getByTestId('month-plan').innerText(),'208h 0m');
   assert.equal(Number((await page.getByTestId('month-hourly-rate').innerText()).replace(/[^\d]/g,'')),30000);
   assert.match(await page.getByTestId('month-pay-date').innerText(),/2026-12-05/);
 

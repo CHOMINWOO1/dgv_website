@@ -1,7 +1,6 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
 import { openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,13 +8,21 @@ import { chromium } from "playwright";
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8"};
-const server=createServer(async(req,res)=>{try{const file=path.resolve(root,decodeURIComponent(new URL(req.url,"http://localhost").pathname).replace(/^\/+/,"")||"payroll.html");if(!file.startsWith(root+path.sep))throw new Error("invalid path");res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream"});res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
-await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-const origin=`http://127.0.0.1:${server.address().port}`;
+const origin="http://127.0.0.1:61206";
 const browser=await chromium.launch({headless:true,channel:process.env.PAYROLL_BROWSER_CHANNEL||"chrome"});
 const context=await browser.newContext({viewport:{width:1440,height:1000}});
 await context.addInitScript(()=>{window.print=()=>{window.__printed=true;};});
-await context.route("**/*",route=>{const url=route.request().url();if(url.startsWith("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@"))return route.fulfill({contentType:"text/javascript",body:`(${installMock.toString()})("admin");`});if(!url.startsWith(origin))return route.fulfill({body:""});return route.continue();});
+await context.route("**/*",async route=>{
+  const url=route.request().url();
+  if(url.startsWith("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@"))return route.fulfill({contentType:"text/javascript",body:`(${installMock.toString()})("admin");`});
+  if(new URL(url).origin!==origin)return route.fulfill({body:""});
+  try{
+    const relative=decodeURIComponent(new URL(url).pathname).replace(/^\/+/,"")||"payroll.html";
+    const file=path.resolve(root,relative);
+    if(!file.startsWith(root+path.sep))throw new Error("invalid path");
+    return route.fulfill({contentType:mime[path.extname(file)]||"application/octet-stream",body:await readFile(file)});
+  }catch{return route.fulfill({status:404,body:""});}
+});
 const page=await context.newPage(),errors=[];page.on("pageerror",error=>errors.push(error.message));page.setDefaultTimeout(10000);
 const employee="00000000-0000-4000-8000-000000000001";
 const idle=()=>page.waitForFunction(()=>!document.getElementById("workspace").disabled);
@@ -168,6 +175,86 @@ try{
   await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
   const reviewedRun=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);
   assert.equal(reviewedRun.base_amount,7500000);assert.equal(reviewedRun.allowances,18750);assert.equal(reviewedRun.total,7518750);assert.equal(reviewedRun.snapshot.monthlyExtraHourlyRate,37500);assert.equal(reviewedRun.snapshot.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.reviewedAmounts.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.wageBreakdown.reduce((sum,item)=>sum+item.amount,0),7518750);
+
+  // Enter the actual agreed dates through the normal attendance calendar. The
+  // missing dates cannot turn into deductions until the administrator marks them.
+  await page.reload();
+  await page.locator("#ledgerBody [data-employee]").first().waitFor();
+  const offDates=["03","07","11","16","20","25"].map(day=>`2026-11-${day}`);
+  await page.evaluate(({ employeeId, missing })=>{
+    const data=__payrollTest.db;
+    Object.assign(data.payroll_employees.find(row=>row.id===employeeId), {employment_type:"full_time"});
+    data.payroll_terms.push({id:"november-flexible",employee_id:employeeId,effective_from:"2026-11-01",pay_type:"monthly",rate:7000000,monthly_settlement:"monthly_net",weekly_rest_day:3,shift_start:"10:00:00",shift_end:"20:00:00",break_start:"12:00:00",break_end:"14:00:00"});
+    let workDays=0;
+    for(let day=1;day<=30;day++){
+      const date=`2026-11-${String(day).padStart(2,"0")}`;
+      if(missing.includes(date))continue;
+      const out=workDays===0?"22:20:00":workDays<8?"22:00:00":"20:00:00";
+      for(const time of ["10:00:00",out]) data.payroll_attendance_raw.push({id:`flex-${date}-${time}`,employee_id:employeeId,occurred_at:`${date}T${time}`,device_id:"1"});
+      workDays++;
+    }
+    data.payroll_revision[0].version++;
+  },{employeeId:employee,missing:offDates});
+  await setToday("2026-12-02T05:00:00Z");
+  await page.locator("#month").fill("2026-11");
+  await page.locator("#month").dispatchEvent("change");
+  await idle();
+  await page.locator("#employeeFilter").selectOption(employee);
+  row=await summary();
+  assert.equal(row.monthlyPlannedMinutes,12480);
+  assert.equal(row.monthlyExtraPaidMinutes,30);
+  assert.equal(row.unpaidRestDeduction.amount,0);
+  assert.deepEqual(row.unpaidRestDeduction.countedDates,[]);
+  await openPayrollView(page,"attendance");
+  for(const [index,date] of offDates.entries()){
+    await page.locator(`#calendar [data-day="${date}"]`).click();
+    await closeDay(index%2 ? "unpaid_leave" : "rest");
+  }
+  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_days.filter(row=>row.employee_id===id).length,employee),6);
+  await openPayrollView(page,"ledger");
+  row=await summary();
+  assert.equal(row.monthlyPlannedMinutes,12480,"six approved off days leave the November standard at 208 hours");
+  assert.equal(row.monthlyActualMinutes,12500);
+  assert.equal(row.baseAmount,7000000);
+  assert.equal(row.monthlyExtraAmount,15000,"the automatic deduction leaves the overtime result intact");
+  assert.deepEqual(row.unpaidRestDeduction.countedDates,offDates);
+  assert.deepEqual(row.unpaidRestDeduction.dates,offDates.slice(4));
+  assert.equal(row.unpaidRestDeduction.amount,538462);
+  assert.match(await page.getByTestId("month-plan").innerText(),/208h 0m/);
+  assert.equal(await page.getByTestId("month-rest-count").innerText(),"6");
+  assert.equal(await page.getByTestId("month-rest-paid-count").innerText(),"4");
+  assert.equal(await page.getByTestId("month-rest-unpaid-count").innerText(),"2");
+  assert.match(await page.getByTestId("month-rest-deduction").innerText(),/538[.,]462/);
+  await page.locator("#unpaidRestSummary summary").click();
+  assert.deepEqual(await page.locator("#unpaidRestSummary li time").allTextContents(),offDates.slice(4));
+  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]476[.,]538/);
+  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]476[.,]538/);
+  assert.equal(await page.locator("#deductions").inputValue(),"0");
+  await page.locator("#deductions").fill("2500");
+  await page.locator("#adjustmentNote").fill("Synthetic manual deduction");
+  await page.locator("#saveReview").click();
+  await idle();
+  assert.equal(await page.locator("#deductions").inputValue(),"2500","restoring a review restores only the manual input");
+  assert.match(await page.locator("#draftTotal").innerText(),/6[.,]474[.,]038/);
+  await page.locator("#finalize").click();
+  await page.locator('#confirmForm input[type="checkbox"]').check();
+  await submit("confirmForm");
+  const leaveRun=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_runs.find(run=>run.month==="2026-11-01")));
+  assert.equal(leaveRun.base_amount,7000000);
+  assert.equal(leaveRun.allowances,15000);
+  assert.equal(leaveRun.deductions,540962);
+  assert.equal(leaveRun.total,6474038);
+  assert.deepEqual(leaveRun.snapshot.unpaidRestDeduction.dates,offDates.slice(4));
+  assert.equal(leaveRun.snapshot.reviewedAmounts.manualDeductions,2500);
+  await page.evaluate(value=>{
+    __payrollTest.db.payroll_days.find(day=>day.work_date===value).day_type="holiday";
+    __payrollTest.db.payroll_revision[0].version++;
+  },offDates[4]);
+  await refresh();
+  assert.equal((await summary()).unpaidRestDeduction.amount,269231,"a changed calendar affects the live calculation");
+  assert.match(await page.getByTestId("month-rest-deduction").innerText(),/538[.,]462/,"the finalized detail still uses the snapshot");
+  assert.match(await page.locator("#ledgerBody tr").first().locator("td").nth(2).innerText(),/6[.,]474[.,]038/);
+  assert.deepEqual(await page.evaluate(()=>__payrollTest.db.payroll_runs.find(run=>run.month==="2026-11-01")),leaveRun);
   assert.deepEqual(errors,[]);
-  console.log("Payroll monthly browser passed: automatic base/planned-hours rate, 12–14 break, automatic weekly rest/overrides, monthly shortfall preservation and cross-day netting, 30-minute premium, retained monetary review, immutable finalized snapshot, typed Excel/direct readable print, current-month progress, midmonth hire defaults and consistent range seconds carry.");
-}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+  console.log("Payroll monthly browser passed: legacy month, attendance and exports, flexible November calendar, manual review, and finalized snapshots.");
+}finally{await browser.close();}

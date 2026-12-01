@@ -65,14 +65,14 @@ row=calculate({employees:[departing('2026-10-31')]});
 assert.equal(row.baseAmount,7000000,'last-day termination keeps a full month');
 assert.equal(row.compensationUnresolved,0);
 row=calculate({month:'2026-11',employees:[departing('2026-11-01')],records:[],today:'2026-12-01'});
-assert.equal(row.baseAmount,0,'a period containing only the weekly rest day has no scheduled payable basis');
-assert.equal(row.monthlyPlannedMinutes,0);
+assert.equal(row.baseAmount,expected(1,30),'a Sunday in the flexible period has the same calendar share as any other date');
+assert.equal(row.monthlyPlannedMinutes,416);
 assert.equal(row.monthlyActualMinutes,0);
 
 // Use the selected month's real calendar, including February 29.
 const leapTerm={...term,effective_from:'2028-01-01'};
 row=calculate({month:'2028-02',employees:[{...departing('2028-02-15'),hire_date:'2028-01-01'}],terms:[leapTerm],today:'2028-03-01'});
-assert.equal(row.baseAmount,expected(13,25));
+assert.equal(row.baseAmount,Math.round(7000000*Math.round(15*480*25/29)/(25*480)));
 assert.equal(row.monthlyProration.fullPlannedMinutes,25*480);
 row=calculate({month:'2028-02',employees:[{...departing('2028-02-29'),hire_date:'2028-01-01'}],terms:[leapTerm],today:'2028-03-01'});
 assert.equal(row.baseAmount,7000000);

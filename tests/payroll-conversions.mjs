@@ -10,10 +10,17 @@ const saved=JSON.stringify(input),result=calculate(input);assert.equal(result.ba
 const reverse={employee_id:'e',effective_from:'2026-11-20',employment_type:'part_time',prior_employment_type:'full_time',prior_salary_amount:null};
 const part={...hourly,id:'p',effective_from:'2026-11-20',rate:30000};
 const backwards={...input,employees:[{...employee,employment_type:'part_time'}],terms:[hourly,monthly,part],conversions:[conversion,reverse],records:[{employee_id:'e',occurred_at:'2026-11-20T10:00:00',punch_type:'in'},{employee_id:'e',occurred_at:'2026-11-20T14:00:00',punch_type:'out'}]};
-const reversed=calculate(backwards);assert.equal(reversed.conversionSegments.length,3);assert.equal(reversed.conversionSegments[2].baseAmount,120000);assert.equal(reversed.conversionSegments[1].baseAmount,1680000);assert.equal(reversed.baseAmount,3500000);
+const reversed=calculate(backwards);assert.equal(reversed.conversionSegments.length,3);assert.equal(reversed.conversionSegments[2].baseAmount,120000);assert.equal(reversed.conversionSegments[1].baseAmount,1633333);assert.equal(reversed.baseAmount,3453333);
 const auto=calculate({...input,conversions:[{...conversion,prior_salary_amount:null}],records:[{employee_id:'e',occurred_at:'2026-11-03T10:00:00',punch_type:'in'},{employee_id:'e',occurred_at:'2026-11-03T14:00:00',punch_type:'out'}]});assert.equal(auto.conversionSegments[0].baseAmount,100000);assert.equal(auto.baseAmount,4300000);
 const historic=c.DGV_PAYROLL_CONVERSIONS.historicalEmployees([employee],[conversion],'2026-10');assert.equal(historic[0].employment_type,'part_time');assert.equal(employee.employment_type,'full_time');
-const early=calculate({...input,today:'2026-11-13'});assert.equal(early.baseAmount,5900000);assert.ok(early.unresolved>0);assert.equal(early.monthlyPendingDays,15);
+const legacyMonthlyTerm={...monthly,effective_from:'2026-11-01'};
+const mixedCalendar=c.DGV_PAYROLL_RULES.buildEffectiveDays({...input,terms:[legacyMonthlyTerm]});
+assert.equal(mixedCalendar.find(day=>day.work_date==='2026-11-08').day_type,'rest','the historical part-time portion preserves the weekly-rest default for a legacy monthly term');
+assert.equal(mixedCalendar.find(day=>day.work_date==='2026-11-15').day_type,'work','the later full-time portion uses flexible rest');
+const reverseCalendar=c.DGV_PAYROLL_RULES.buildEffectiveDays({...backwards,terms:[legacyMonthlyTerm]});
+assert.equal(reverseCalendar.find(day=>day.work_date==='2026-11-15').day_type,'work','currently part-time employees retain the flexible calendar for their earlier full-time portion');
+assert.equal(reverseCalendar.find(day=>day.work_date==='2026-11-22').day_type,'rest','the later legacy part-time portion returns to its former calendar');
+const early=calculate({...input,today:'2026-11-13'});assert.equal(early.baseAmount,5900000);assert.ok(early.unresolved>0);assert.equal(early.monthlyPendingDays,18);
 const begin=calculate({...input,employees:[{...employee,hire_date:'2026-11-01'}],terms:[{...monthly,effective_from:'2026-11-01'}],conversions:[{...conversion,effective_from:'2026-11-01',prior_salary_amount:0}]});assert.equal(begin.baseAmount,7000000);assert.equal(begin.conversionSegments.length,1);
 const next=calculate({...input,month:'2026-12',today:'2027-01-01'});assert.equal(next.settlementMode,'monthly_net');assert.equal(next.baseAmount,7000000);
 assert.equal(result.wageBreakdown.filter(r=>r.category==='base').reduce((n,r)=>n+r.amount,0),result.baseAmount);
@@ -21,15 +28,16 @@ assert.equal(result.wageBreakdown.filter(r=>r.category==='base').reduce((n,r)=>n
 const records=[];
 for(let date=13;date<=30;date++){
   const day='2026-11-'+String(date).padStart(2,'0');
-  if(new Date(day+'T00:00:00Z').getUTCDay()===0)continue;
   records.push({employee_id:'e',occurred_at:day+'T10:00:00',punch_type:'in'});
-  records.push({employee_id:'e',occurred_at:day+(date===13?'T20:45:00':'T20:00:00'),punch_type:'out'});
+  records.push({employee_id:'e',occurred_at:day+(date===13?'T19:25:00':'T18:40:00'),punch_type:'out'});
 }
 const fixed=calculate({...input,records});
 const fixedSegment=fixed.conversionSegments[1];
 assert.equal(fixedSegment.minutes-fixedSegment.plannedMinutes,45);
 assert.equal(fixedSegment.extraHourlyRate,30000);
 assert.equal(fixedSegment.baseAmount,4200000);
+assert.equal(fixedSegment.plannedMinutes,9360);
+assert.equal(fixedSegment.fullMonthPlannedMinutes,15600);
 assert.equal(fixedSegment.extraPaidMinutes,30);
 assert.equal(fixedSegment.extraAmount,15000);
 assert.equal(fixed.monthlyExtraPaidMinutes,30);
@@ -41,8 +49,8 @@ const separateTerms=calculate({
   ...input,
   terms:[hourly,monthly,{...monthly,id:'m2',effective_from:'2026-11-20',rate:8000000}],
   records:records.map(row=>{
-    if(row.occurred_at==='2026-11-13T20:45:00'||row.occurred_at==='2026-11-20T20:00:00'){
-      return {...row,occurred_at:row.occurred_at.slice(0,10)+'T20:10:00'};
+    if(row.occurred_at==='2026-11-13T19:25:00'||row.occurred_at==='2026-11-20T18:40:00'){
+      return {...row,occurred_at:row.occurred_at.slice(0,10)+'T18:50:00'};
     }
     return row;
   }),
@@ -68,4 +76,82 @@ assert.equal(hourlyAcrossSegments.hourlyPaidMinutes,30);
 assert.deepEqual(Array.from(hourlySegments,segment=>segment.baseAmount),[6250,7500],
   "both hourly segments share one 30-minute allocation across separate contracts");
 
-console.log('Employment conversion calculation: agreed probation, automatic hourly, both directions, repeated changes, historical type, first-day conversion, future pending, no mutation and period totals passed.');
+const dayMark = (day, day_type) => ({ employee_id: 'e', work_date: `2026-11-${day}`, day_type, reason: 'Synthetic agreed schedule' });
+const markedDays = [
+  dayMark('04', 'unpaid_leave'), dayMark('05', 'rest'), // Agreed pre-conversion pay.
+  dayMark('13', 'paid_leave'), dayMark('14', 'rest'), // The latter is worked.
+  dayMark('16', 'unpaid_leave'), dayMark('17', 'rest'),
+  dayMark('18', 'unpaid_leave'), dayMark('19', 'rest'),
+  dayMark('20', 'unpaid_leave'), dayMark('21', 'unpaid_leave'), // The latter has an unresolved punch.
+  dayMark('23', 'holiday'),
+];
+const markedRecords = [
+  { employee_id: 'e', occurred_at: '2026-11-14T10:00:00', punch_type: 'in' },
+  { employee_id: 'e', occurred_at: '2026-11-14T18:00:00', punch_type: 'out' },
+  { employee_id: 'e', occurred_at: '2026-11-21T10:00:00', punch_type: 'in' },
+];
+const leaveInput = {
+  ...input,
+  terms: [hourly, monthly, { ...monthly, id: 'm2', effective_from: '2026-11-20', rate: 8000000, shift_end: '18:00' }],
+  days: markedDays,
+  records: markedRecords,
+};
+const leaveMonth = calculate(leaveInput);
+const deduction = leaveMonth.unpaidRestDeduction;
+assert.deepEqual(Array.from(deduction.countedDates), ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']);
+assert.deepEqual(Array.from(deduction.dates), ['2026-11-20'], 'the first four are shared across full-time contracts');
+assert.equal(deduction.basis[0].scheduledMinutes, 480);
+assert.equal(deduction.basis[0].monthlySalary, 8000000, 'the charged date uses its own effective contract');
+assert.equal(deduction.basis[0].fullMonthPlannedMinutes, 12480, 'the full-month standard is 26 days irrespective of marked dates');
+assert.equal(deduction.amount, 307692);
+assert.equal(leaveMonth.conversionSegments[0].kind, 'agreed');
+assert.equal(leaveMonth.conversionSegments[0].baseAmount, 1700000);
+assert.equal(leaveMonth.conversionSegments[0].unpaidRestDeductionDates, undefined);
+assert.deepEqual(Array.from(leaveMonth.conversionSegments[1].unpaidRestDeductionDates), []);
+assert.deepEqual(Array.from(leaveMonth.conversionSegments[2].unpaidRestDeductionDates), ['2026-11-20']);
+assert.equal(leaveMonth.baseAmount, leaveMonth.conversionSegments.reduce((sum, segment) => sum + segment.baseAmount, 0), 'store the deduction separately from base wages');
+const noMarks = calculate({ ...leaveInput, days: [] });
+assert.equal(leaveMonth.baseAmount, noMarks.baseAmount, 'day marks do not change the base prorated standard');
+assert.equal(leaveMonth.monthlyExtraAmount, noMarks.monthlyExtraAmount, 'day marks do not change the overtime threshold');
+const openMonth = calculate({ ...leaveInput, today: '2026-11-20', records: markedRecords.slice(0, 2) });
+assert.equal(openMonth.unpaidRestDeduction.amount, 0, 'the payroll day in progress is not yet chargeable');
+assert.deepEqual(Array.from(openMonth.unpaidRestDeduction.countedDates), ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19']);
+
+const overnight = calculate({
+  ...leaveInput,
+  days: [...markedDays.filter(day => day.work_date !== '2026-11-13'), dayMark('13', 'unpaid_leave')],
+  records: [
+    ...markedRecords,
+    { employee_id: 'e', occurred_at: '2026-11-12T22:00:00', punch_type: 'in' },
+    { employee_id: 'e', occurred_at: '2026-11-13T02:00:00', punch_type: 'out' },
+  ],
+});
+assert.deepEqual(Array.from(overnight.unpaidRestDeduction.dates), ['2026-11-20'], 'work reaching the marked day from the prior segment prevents charging it');
+
+const acrossMonth = calculate({
+  ...input,
+  employees: [{ ...employee, hire_date: '2026-10-28' }],
+  terms: [{ ...hourly, effective_from: '2026-10-01' }, { ...monthly, effective_from: '2026-11-01' }],
+  conversions: [{ ...conversion, effective_from: '2026-11-01' }],
+  days: ['01', '02', '03', '04', '05', '06'].map(day => dayMark(day, 'rest')),
+  records: [
+    { employee_id: 'e', occurred_at: '2026-10-31T22:00:00', punch_type: 'in' },
+    { employee_id: 'e', occurred_at: '2026-11-01T02:00:00', punch_type: 'out' },
+  ],
+});
+assert.deepEqual(Array.from(acrossMonth.unpaidRestDeduction.dates), ['2026-11-06'], 'work starting in the previous month also prevents counting the first marked day');
+
+const legacyConversion = calculate({
+  ...input,
+  month: '2026-10',
+  employees: [{ ...employee, hire_date: '2026-10-03' }],
+  terms: [{ ...hourly, effective_from: '2026-10-01' }, { ...monthly, effective_from: '2026-10-13' }],
+  conversions: [{ ...conversion, effective_from: '2026-10-13' }],
+  days: [{ ...dayMark('14', 'rest'), work_date: '2026-10-14' }],
+});
+assert.equal(legacyConversion.unpaidRestDeduction, undefined);
+assert.equal(legacyConversion.conversionSegments[1].fullMonthPlannedMinutes, 15600);
+assert.equal(legacyConversion.conversionSegments[1].plannedMinutes, 9600);
+assert.equal(legacyConversion.conversionSegments[1].baseAmount, 4307692);
+
+console.log('Employment conversion calculation: agreed probation, hourly and monthly pay, flexible rest and overtime standards, prior-month policy and period totals passed.');

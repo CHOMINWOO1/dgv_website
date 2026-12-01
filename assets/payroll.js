@@ -130,11 +130,11 @@
       const after=await revision();
       if(generation!==loadGeneration||$("payrollApp").hidden)return;
       if (before !== after) continue;
-      const effectiveDays=window.DGV_PAYROLL_RULES?.buildEffectiveDays({month,employees,terms,days})||days;
+      const effectiveDays=window.DGV_PAYROLL_RULES?.buildEffectiveDays({month,employees,terms,days,conversions})||days;
       Object.assign(state,{employees,terms,records,days,effectiveDays,runs,payments,imports,conversions,...extra,revision:before,loaded:true});
       const calculationEmployees=window.DGV_PAYROLL_CONVERSIONS?.historicalEmployees(employees,conversions,month)||employees;
       let summaries = core.summarizeMonth({month,employees:calculationEmployees,terms,records,days:effectiveDays,today:today()});
-      if(window.DGV_PAYROLL_RULES) summaries=DGV_PAYROLL_RULES.extendSummaries({month,employees:calculationEmployees,terms,records,days:effectiveDays,rules:state.rules||[],baseSummaries:summaries,yearToDateRuns:state.historyRuns||[],today:today()});
+      if(window.DGV_PAYROLL_RULES) summaries=DGV_PAYROLL_RULES.extendSummaries({month,employees:calculationEmployees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,yearToDateRuns:state.historyRuns||[],today:today()});
       if(window.DGV_PAYROLL_CONVERSIONS)summaries=DGV_PAYROLL_CONVERSIONS.extendSummaries({month,employees,terms,records,days:effectiveDays,conversions,rules:state.rules||[],baseSummaries:summaries,today:today()});
       state.summaries = summaries.map((row) => {
         const employee=employees.find(e=>e.id===row.employee_id), validExit=employee?.employment_status==='terminated'&&/^\d{4}-\d{2}-\d{2}$/.test(employee.termination_date||'')&&employee.termination_date<dates.end;
@@ -151,7 +151,9 @@
   }
   function estimatedPay(row) {
     if (row.baseAmount == null) return row.hourlyCompletedShiftEstimate ?? null;
-    return Number(row.baseAmount) + Number(row.statutoryAmount || 0) + Number(row.monthlyExtraAmount || 0);
+    if (row.unpaidRestDeduction && row.unpaidRestDeduction.amount == null) return null;
+    return Number(row.baseAmount) + Number(row.statutoryAmount || 0) + Number(row.monthlyExtraAmount || 0)
+      - (row.unpaidRestDeduction?.amount || 0);
   }
 
   function ledgerWorkTime(row) {
@@ -183,6 +185,9 @@
       totals.set(type, (totals.get(type) || 0) + Number(segment.baseAmount || 0) + Number(segment.extraAmount || 0));
     }
     if (!totals.size) return "";
+    if (totals.has("full_time") && shown.unpaidRestDeduction?.amount) {
+      totals.set("full_time", totals.get("full_time") - shown.unpaidRestDeduction.amount);
+    }
     const parts = [...totals].map(([type, amount]) =>
       `${type === "part_time" ? "파트타임 / Bán thời gian" : "정규직 / Toàn thời gian"} ${money(amount)} VND`);
     return `<span class="muted" data-testid="ledger-conversion-pay-breakdown">${parts.join("<br />")}</span>`;
@@ -209,7 +214,7 @@
         ? (run ? "급여월 합계 · 확정 / Tổng tháng đã chốt" : "급여월 합계 · 예상 / Tổng tháng dự kiến")
         : (run ? "확정 / Đã chốt" : completedOnly ? "완료 근무 예상 / Dự kiến theo ca đã hoàn tất" : "계산 급여 / Lương dự kiến");
       const balanceCell=run?money(totalFor(run)-paid):estimate!=null?`${money(estimate-paid)}<span class="muted">예상 잔액 / Còn lại dự kiến</span>`:"—";
-      const timeCell=ledgerWorkTime(row)+(received?`<span class="badge ${row.attendanceUnresolved?"warn":"neutral"}">출퇴근 원본 ${received}건 / ${received} lần chấm công</span>`:"");
+      const timeCell=ledgerWorkTime(run?.snapshot?.daily ? shown : row)+(received?`<span class="badge ${row.attendanceUnresolved?"warn":"neutral"}">출퇴근 원본 ${received}건 / ${received} lần chấm công</span>`:"");
       const status = run ? (paid>totalFor(run)?"초과 지급 / Trả dư":paid === totalFor(run) ? "지급 완료 / Đã trả" : paid ? "일부 지급 / Trả một phần" : "급여 확정 / Đã chốt") : completedOnly?"퇴근 대기 · 미확정 / Chờ giờ ra, chưa chốt":paid?"선지급 · 미확정 / Tạm ứng, chưa chốt":review ? (row.monthlyPendingDays>0&&row.unresolved===1?"월 집계 중 / Đang tổng hợp tháng":"정산 확인 필요 / Cần kiểm tra lương") : reviewed?"검토 완료 / Đã duyệt":"계산 완료 / Đã tính";
       return `<tr><td><strong>${esc(row.name)}</strong><span class="muted">ID ${esc(row.device_user_id)}</span></td><td>${timeCell}</td><td>${money(run?totalFor(run):estimate)}<span class="muted">${amountLabel}</span>${conversionPay}</td><td>${money(paid)}</td><td>${balanceCell}</td><td><span class="badge ${!run&&review?"warn":!run?"neutral":""}">${status}</span></td><td><button class="quiet" data-employee="${esc(row.employee_id)}">급여 상세 / Chi tiết</button><button class="quiet" data-staff-id="${esc(row.employee_id)}" data-staff-action="pay">지급·서명 / Trả &amp; ký</button></td></tr>`;
     }).join("") : '<tr><td colspan="7" class="empty">엑셀을 가져오거나 직원을 등록해 주세요.<br />Nhập tệp Excel hoặc thêm nhân viên để bắt đầu.</td></tr>';
@@ -241,7 +246,7 @@
     const partTime=state.employees.find(employee=>employee.id===row.employee_id)?.employment_type==="part_time";
     $("termsList").innerHTML = terms.length ? terms.slice(0,5).map((term)=>`<div class="term-row"><strong>${payLabels[term.pay_type]} · ${money(term.rate)} VND</strong><div class="muted">${esc(term.effective_from)}부터 / Từ${partTime&&term.pay_type==="hourly"?" · 실제 근무시간 기준 / Theo giờ thực làm":" · "+esc(term.shift_start.slice(0,5))+"–"+esc(term.shift_end.slice(0,5))}<br />${partTime?"휴게 자동 차감 없음 / Không tự trừ giờ nghỉ":"휴게 / Nghỉ "+esc(term.break_start.slice(0,5))+"–"+esc(term.break_end.slice(0,5))}</div></div>`).join("") : '<p class="notice error">급여조건을 먼저 등록해 주세요. / Thêm điều kiện lương trước.</p>';
     if (run) $("reviewArea").innerHTML = `<p><span class="badge">확정 / Đã chốt</span> <strong>${money(totalFor(run))} VND</strong></p><p class="muted">기본급 / Cơ bản ${money(run.base_amount)} + 수당 / Phụ cấp ${money(run.allowances)} − 공제 / Khấu trừ ${money(run.deductions)} + 정정 / Điều chỉnh ${money(totalFor(run)-Number(run.total))}</p>`;
-    else $("reviewArea").innerHTML = `<p class="muted">${esc(row.termsSummary || "")}</p>${row.issues.length?`<ul class="issue-list">${row.issues.map((issue)=>`<li>${esc(issue)}</li>`).join("")}</ul>`:""}<div class="review-grid"><label>추가수당 VND / Phụ cấp<input id="allowances" type="number" min="0" max="1000000000" step="1" value="0" /></label><label>검토한 공제 VND / Khấu trừ<input id="deductions" type="number" min="0" max="1000000000" step="1" value="0" /></label></div><label>수당·공제 근거 / Căn cứ<textarea id="adjustmentNote" maxlength="500"></textarea></label><div class="review-total">예상 지급 / Dự kiến <span id="draftTotal">${money(row.baseAmount)} VND</span></div><button id="finalize" ${row.unresolved||row.baseAmount==null?"disabled":""}>월 급여 총액 확정 / Chốt tổng lương tháng</button>`;
+    else $("reviewArea").innerHTML = `<p class="muted">${esc(row.termsSummary || "")}</p>${row.issues.length?`<ul class="issue-list">${row.issues.map((issue)=>`<li>${esc(issue)}</li>`).join("")}</ul>`:""}<div class="review-grid"><label>추가수당 VND / Phụ cấp<input id="allowances" type="number" min="0" max="1000000000" step="1" value="0" /></label><label>수기 공제 VND / Khấu trừ nhập tay<input id="deductions" type="number" min="0" max="1000000000" step="1" value="0" /></label></div><label>수당·공제 근거 / Căn cứ<textarea id="adjustmentNote" maxlength="500"></textarea></label><div class="review-total">예상 지급 / Dự kiến <span id="draftTotal">${money(estimatedPay(row))} VND</span></div><button id="finalize" ${row.unresolved||row.baseAmount==null?"disabled":""}>월 급여 총액 확정 / Chốt tổng lương tháng</button>`;
     if (!run && row.attendanceUnresolved === 0 && row.compensationUnresolved > 0) {
       $("reviewArea").insertAdjacentHTML("afterbegin", '<p class="muted">월중 급여 변경·유급휴가 금액을 검토한 뒤 기본급을 직접 입력하세요. / Xác nhận mức lương khi thay đổi giữa tháng hoặc nghỉ có lương.</p><label>검토한 기본급 VND / Lương đã kiểm tra<input id="reviewedBase" type="number" min="0" max="1000000000" step="1" required /></label><label>계산 근거 / Căn cứ tính<textarea id="reviewedBaseReason" maxlength="500" required></textarea></label>');
       $("finalize").disabled = false;
@@ -272,7 +277,7 @@
     if(!state.loaded||!state.selected||!state.employees.some(employee=>employee.id===state.selected))throw new Error("직원을 다시 선택해 주세요. / Chọn lại nhân viên.");
     form.dataset.employeeId=state.selected;form.dataset.workDate=date;
     form.reset(); field(form,"work_date").value=date; field(form,"day_type").value=day?.day_type||"work";
-    field(form,"check_in").value=day?.check_in?.slice(0,16)||""; field(form,"check_out").value=day?.check_out?.slice(0,16)||""; field(form,"reason").value=day?.reason||"";
+    field(form,"check_in").value=day?.check_in?.slice(0,16)||""; field(form,"check_out").value=day?.check_out?.slice(0,16)||""; field(form,"reason").value=day?._scheduleDefault?"":day?.reason||"";
     const punches=state.records.filter((item)=>item.employee_id===state.selected&&item.occurred_at.startsWith(date));
     $("dayRaw").textContent=`원본 기록 / Bản gốc: ${punches.map((item)=>item.occurred_at.slice(11,16)).join(", ")||"—"}`;window.DGV_PAYROLL_ADVANCED?.dayEdit(day,date,form); openDialog("dayDialog");
   }
@@ -316,13 +321,21 @@
   }
   function draft() {
     const row=selected();
-    const allowances=Number($("allowances")?.value), deductions=Number($("deductions")?.value);
+    const allowances=Number($("allowances")?.value), manualDeductions=Number($("deductions")?.value);
     const manual = !!row && row.attendanceUnresolved === 0 && row.compensationUnresolved > 0;
     const reviewedReason = $("reviewedBaseReason")?.value.trim() || "";
     const baseAmount = manual ? Number($("reviewedBase")?.value) : row?.baseAmount;
     if (!row || (row.unresolved && !manual) || baseAmount==null) throw new Error("확인 필요 항목을 먼저 해결해 주세요. / Xử lý các mục cần kiểm tra trước.");
     if (manual && (!$("reviewedBase")?.value || !Number.isSafeInteger(baseAmount) || baseAmount < 0 || baseAmount > 1e9 || !reviewedReason)) throw new Error("검토한 기본급과 계산 근거를 입력해 주세요. / Nhập lương đã kiểm tra và căn cứ.");
-    if (![allowances,deductions].every((amount)=>Number.isSafeInteger(amount)&&amount>=0&&amount<=1e9)) throw new Error("수당·공제는 0 이상의 정수 VND로 입력하세요. / Nhập số tiền nguyên không âm.");
+    let unpaidRestDeduction=row.unpaidRestDeduction;
+    if (unpaidRestDeduction && unpaidRestDeduction.amount == null) {
+      if (!manual || !Number.isSafeInteger(unpaidRestDeduction.uncappedAmount)) {
+        throw new Error("무급휴무 공제 기준을 확인해 주세요. / Kiểm tra căn cứ khấu trừ ngày nghỉ.");
+      }
+      unpaidRestDeduction={...unpaidRestDeduction, amount:Math.min(baseAmount,unpaidRestDeduction.uncappedAmount)};
+    }
+    const deductions=manualDeductions+(unpaidRestDeduction?.amount || 0);
+    if (![allowances,manualDeductions,deductions].every((amount)=>Number.isSafeInteger(amount)&&amount>=0&&amount<=1e9)) throw new Error("수당·공제는 0 이상의 정수 VND로 입력하세요. / Nhập số tiền nguyên không âm.");
     const statutoryAmount=Number(row.statutoryAmount||0);
     const monthlySalaryBasis = row.monthlyExtraRateSource === "fixed_full_time_rate"
       ? {salaryBasisAmount:row.monthlyExtraBasisAmount, salaryBasisMinutes:row.monthlyExtraBasisMinutes}
@@ -336,8 +349,8 @@
     const total=baseAmount+statutoryAmount+monthlyExtraAmount+allowances-deductions;
     if (total<0) throw new Error("공제가 급여보다 클 수 없습니다. / Khấu trừ vượt quá lương.");
     const note=$("adjustmentNote").value.trim();
-    if ((allowances||deductions)&&!note) throw new Error("수당·공제 근거를 입력해 주세요. / Nhập căn cứ phụ cấp và khấu trừ.");
-    return {row,allowances,deductions,total,note,baseAmount,manual,reviewedReason,statutoryAmount,monthlyExtraAmount,monthlyExtraHourlyRate,monthlyExtraBasisAmount:monthlySalaryBasis.salaryBasisAmount??baseAmount,monthlyExtraBasisMinutes:monthlySalaryBasis.salaryBasisMinutes??row.monthlyPlannedMinutes};
+    if ((allowances||manualDeductions)&&!note) throw new Error("수당·공제 근거를 입력해 주세요. / Nhập căn cứ phụ cấp và khấu trừ.");
+    return {row,allowances,manualDeductions,unpaidRestDeduction,deductions,total,note,baseAmount,manual,reviewedReason,statutoryAmount,monthlyExtraAmount,monthlyExtraHourlyRate,monthlyExtraBasisAmount:monthlySalaryBasis.salaryBasisAmount??baseAmount,monthlyExtraBasisMinutes:monthlySalaryBasis.salaryBasisMinutes??row.monthlyPlannedMinutes};
   }
   function exportLedger() {
     if (!state.loaded) return;

@@ -4,10 +4,17 @@
   const core = root.DGV_PAYROLL_CORE;
   const FULL_TIME_EXTRA_START_MONTH = "2026-11";
   const PAY_ROUNDING_START_MONTH = "2026-11";
+  const UNPAID_REST_START_MONTH = "2026-11";
+  const PAID_REST_DAYS = 4;
+  const WEEKLY_SCHEDULE_REASON = "주간 휴무 패턴으로 근무표 작성 / Lập lịch theo ngày nghỉ hằng tuần";
   const FULL_TIME_EXTRA_HOURLY_RATE = 30000;
 
   function usesMonthlyPayRounding(month) {
     return /^\d{4}-\d{2}$/.test(month) && month >= PAY_ROUNDING_START_MONTH;
+  }
+
+  function usesFlexibleMonthlyRest(month) {
+    return /^\d{4}-\d{2}$/.test(month) && month >= UNPAID_REST_START_MONTH;
   }
 
   function fullTimeExtraHourlyRate(month, employmentType) {
@@ -108,6 +115,73 @@
     if (endClock < startClock && b <= start) { a += DAY; b += DAY; }
     return { start, end, breaks: a === b ? [] : [[a, b]], normal: subtract([[start, end]], a === b ? [] : [[a, b]]) };
   }
+
+  function scheduledRegularMinutes(term, date) {
+    const schedule = scheduleBounds(term, date);
+    return schedule ? Math.round(duration(schedule.normal)) : 0;
+  }
+
+  function flexibleMonthlyRegularMinutes({ month, dates, termForDate }) {
+    const calendarDates = monthDates(month);
+    let total = 0;
+    for (const date of dates ?? calendarDates) {
+      const minutes = scheduledRegularMinutes(termForDate(date), date);
+      if (!(minutes > 0)) return null;
+      total += minutes;
+    }
+    return Math.round(total * (calendarDates.length - PAID_REST_DAYS) / calendarDates.length);
+  }
+
+  // The payroll core attributes an overnight shift to its starting work date.
+  // The first day of a month can still contain worked time from the prior payroll month.
+  function previousWorkDateAttendance({ first, today, employee, terms, days, records }) {
+    const date = textDate(dateMs(first) - DAY);
+    const hasRecords = records.some(record => record.employee_id === employee.id && core.parseTimestamp(record.occurred_at)?.slice(0, 10) === date);
+    const hasCorrection = days.some(day => day.employee_id === employee.id && day.work_date === date && (day.check_in || day.check_out));
+    if (!hasRecords && !hasCorrection) return [];
+    const [previous] = core.summarizeMonth({ month: date.slice(0, 7), today, employees: [employee], terms, days, records });
+    return previous.daily.filter(day => day.date === date);
+  }
+
+  // Callers supply only explicit rest and unpaid leave records for the monthly salary periods.
+  function calculateUnpaidRestDeduction({ month, today, entries, maxAmount, attendance = entries.map(({ daily }) => daily) }) {
+    if (!usesFlexibleMonthlyRest(month)) return null;
+    const asOf = today || textDate(Date.now() + 7 * 60 * MIN);
+    const workedDates = new Set();
+    for (const daily of attendance) {
+      for (const { start, end } of daily.netWorkIntervals || []) {
+        const from = stamp(start), to = stamp(end);
+        if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
+          for (const { date } of calendarPieces([[from, to]])) workedDates.add(date);
+        }
+      }
+    }
+    const eligibleByDate = new Map();
+    for (const entry of entries) {
+      const { daily } = entry;
+      if (daily.date.slice(0, 7) !== month) continue;
+      if (daily.dayType !== "rest" && daily.dayType !== "unpaid_leave") continue;
+      if (workedDates.has(daily.date) || daily.actualSeconds > 0 || daily.rawCount > 0 || daily.checkIn || daily.checkOut || daily.isOpen || daily.issues?.length) continue;
+      eligibleByDate.set(daily.date, entry);
+    }
+    const eligibleDates = [...eligibleByDate.keys()].sort();
+    const countedDates = eligibleDates.filter(date => date < asOf);
+    const dates = countedDates.slice(PAID_REST_DAYS);
+    const pendingDates = eligibleDates.slice(PAID_REST_DAYS).filter(date => date >= asOf);
+    const basis = dates.map(date => {
+      const { monthlySalary, fullMonthPlannedMinutes, scheduledMinutes } = eligibleByDate.get(date);
+      const valid = Number.isSafeInteger(monthlySalary) && monthlySalary >= 0 &&
+        Number.isSafeInteger(fullMonthPlannedMinutes) && fullMonthPlannedMinutes > 0 &&
+        Number.isSafeInteger(scheduledMinutes) && scheduledMinutes > 0;
+      const rawAmount = valid ? monthlySalary * scheduledMinutes / fullMonthPlannedMinutes : null;
+      return { date, monthlySalary, fullMonthPlannedMinutes, scheduledMinutes, rawAmount };
+    });
+    const uncappedAmount = basis.some(row => row.rawAmount === null) ? null
+      : Math.round(basis.reduce((sum, row) => sum + row.rawAmount, 0));
+    const validCap = Number.isSafeInteger(maxAmount) && maxAmount >= 0;
+    const amount = uncappedAmount === 0 ? 0 : validCap && uncappedAmount !== null ? Math.min(maxAmount, uncappedAmount) : null;
+    return { amount, dates, countedDates, pendingDates, basis, uncappedAmount };
+  }
   function nightWindows(date, rule) {
     const result = [], day = dateMs(date), start = clock(rule.night_start), end = clock(rule.night_end);
     for (let offset = -1; offset <= 1; offset += 1) result.push([day + offset * DAY + start * MIN, day + offset * DAY + (end + (end <= start ? 1440 : 0)) * MIN]);
@@ -151,30 +225,42 @@
       if (existing.has(date)) return { ...existing.get(date) };
       const rest = weeklyRestDays.includes(new Date(dateMs(date)).getUTCDay());
       return { employee_id: employee.id, work_date: date, day_type: rest ? "rest" : "work", check_in: null, check_out: null,
-        reason: "주간 휴무 패턴으로 근무표 작성 / Lập lịch theo ngày nghỉ hằng tuần" };
+        reason: WEEKLY_SCHEDULE_REASON };
     });
   }
 
   const isMonthlyNet = (term) => Boolean(term && term.pay_type === "monthly" && term.monthly_settlement === "monthly_net");
+  function isExplicitPayrollRestDay(day) {
+    if (!day || day._scheduleDefault || !["rest", "unpaid_leave"].includes(day.day_type)) return false;
+    // Preserve reviewed dates and any other reason whose origin is ambiguous.
+    const edited = day.created_at && day.updated_at && day.created_at !== day.updated_at;
+    return day.day_type !== "rest" || day.reason !== WEEKLY_SCHEDULE_REASON || Boolean(edited);
+  }
   function effectiveMonthTerms(employee, employeeTerms, dates) {
     const relevant = [...new Set(dates.filter((date) => withinEmployment(employee, date)).map((date) => latest(employeeTerms, date)).filter(Boolean))];
     return relevant.length ? relevant : [latest(employeeTerms, dates[0])].filter(Boolean);
   }
   // Virtual schedules are calculation inputs only. The caller must not insert
   // these generated rows into payroll_days; explicit saved overrides always win.
-  function buildEffectiveDays({ month, employees = [], terms = [], days = [] }) {
+  function buildEffectiveDays({ month, employees = [], terms = [], days = [], conversions = [] }) {
     const dates = monthDates(month), result = days.filter((day) => day._scheduleDefault !== true).map((day) => ({ ...day }));
     const known = new Set(result.map((day) => JSON.stringify([day.employee_id, day.work_date])));
+    const flexibleMonth = usesFlexibleMonthlyRest(month);
     for (const employee of employees.filter(employee=>employee.payee_type!=="service")) {
       const employeeTerms = terms.filter((term) => term.employee_id === employee.id);
+      const changes = conversions.filter(change => change.employee_id === employee.id)
+        .sort((a, b) => a.effective_from.localeCompare(b.effective_from));
       for (const date of dates) {
         if (!withinEmployment(employee, date)) continue;
         const term = latest(employeeTerms, date), key = JSON.stringify([employee.id, date]);
         if (!isMonthlyNet(term) || known.has(key)) continue;
+        const employmentType = root.DGV_PAYROLL_CONVERSIONS?.typeAt?.(employee, changes, date) ?? employee.employment_type ?? "full_time";
+        const flexibleRest = flexibleMonth && employmentType === "full_time";
         const restDay = term.weekly_rest_day == null ? 0 : Number(term.weekly_rest_day);
-        const rest = Number.isInteger(restDay) && restDay >= 0 && restDay <= 6 && new Date(dateMs(date)).getUTCDay() === restDay;
+        const rest = !flexibleRest && Number.isInteger(restDay) && restDay >= 0 && restDay <= 6 && new Date(dateMs(date)).getUTCDay() === restDay;
         result.push({ employee_id: employee.id, work_date: date, day_type: rest ? "rest" : "work", check_in: null, check_out: null,
-          reason: "직원 주간 휴무일에서 계산 / Tính từ ngày nghỉ hằng tuần của nhân viên", _scheduleDefault: true });
+          reason: flexibleRest ? "휴무 지정이 없는 기본 근무일 / Ngày làm mặc định khi chưa chọn ngày nghỉ"
+            : "직원 주간 휴무일에서 계산 / Tính từ ngày nghỉ hằng tuần của nhân viên", _scheduleDefault: true });
         known.add(key);
       }
     }
@@ -190,7 +276,7 @@
     return { hourlyRate: Number(basisAmount) * 60 / basisMinutes, amount: Math.round(Number(basisAmount) * extraMinutes / basisMinutes) };
   }
 
-  function monthlyNetSummary({ month, dates, employee, employeeTerms, days, base, today }) {
+  function monthlyNetSummary({ month, dates, employee, employeeTerms, days, records, base, today }) {
     const first = dates[0], last = dates.at(-1), dayMap = new Map(days.filter((day) => day.employee_id === employee.id).map((day) => [day.work_date, day]));
     const employedDates = dates.filter((date) => withinEmployment(employee, date));
     const relevantTerms = effectiveMonthTerms(employee, employeeTerms, dates);
@@ -199,13 +285,14 @@
     const issue = (text) => { if (!ruleIssues.includes(text)) ruleIssues.push(text); };
     const warning = (text) => { if (!warnings.includes(text)) warnings.push(text); };
     const asOf = today || textDate(Date.now() + 7 * 60 * MIN);
+    const flexibleRest = base.employmentType === "full_time" && usesFlexibleMonthlyRest(month);
     const scheduleDefaultUsed = employedDates.some((date) => dayMap.get(date)?._scheduleDefault === true);
     let monthlyPlannedMinutes = 0, paidLeaveDays = 0, unpaidLeaveDays = 0, holidayDays = 0, restDays = 0, paidScheduledMinutes = 0;
     for (const date of employedDates) {
       const day = dayMap.get(date), term = latest(employeeTerms, date), schedule = scheduleBounds(term, date);
       if (!isMonthlyNet(term)) { issue("월중 급여 정산방식이 다릅니다. 월 전체 조건을 확인하세요 / Hình thức quyết toán thay đổi trong tháng; kiểm tra điều kiện cả tháng"); continue; }
       const restDay = term.weekly_rest_day == null ? 0 : Number(term.weekly_rest_day);
-      if (!Number.isInteger(restDay) || restDay < 0 || restDay > 6) issue("주간 휴무 요일을 확인하세요 / Kiểm tra ngày nghỉ hằng tuần");
+      if (!flexibleRest && (!Number.isInteger(restDay) || restDay < 0 || restDay > 6)) issue("주간 휴무 요일을 확인하세요 / Kiểm tra ngày nghỉ hằng tuần");
       if (!day || !["work", "rest", "paid_leave", "unpaid_leave", "holiday"].includes(day.day_type) || !schedule || duration(schedule.normal) <= 0) {
         issue(date + ": 월 기준시간에 필요한 근무조건·근무표 확인 / Kiểm tra điều kiện và lịch để tính giờ chuẩn tháng"); continue;
       }
@@ -218,6 +305,10 @@
         if (day.day_type !== "unpaid_leave") paidScheduledMinutes += minutes;
       }
     }
+    if (flexibleRest) {
+      monthlyPlannedMinutes = flexibleMonthlyRegularMinutes({ month, dates: employedDates,
+        termForDate: date => latest(employeeTerms, date) }) ?? 0;
+    }
     const activeTerms = relevantTerms.filter(isMonthlyNet);
     let baseAmount = base.baseAmount, monthlyProration = null;
     const hireInMonth = Number.isFinite(dateMs(employee.hire_date)) && employee.hire_date > first && employee.hire_date <= last;
@@ -227,12 +318,15 @@
     if ((hireInMonth || terminationInMonth) && stableSalary && employedDates.length) {
       const periodStart = employedDates[0], periodEnd = employedDates.at(-1);
       const firstTerm = latest(employeeTerms, periodStart), lastTerm = latest(employeeTerms, periodEnd);
+      const termForDate = date => date < periodStart ? firstTerm : date > periodEnd ? lastTerm : latest(employeeTerms, date);
       let fullPlannedMinutes = 0, completeBasis = true;
-      for (const date of dates) {
+      if (flexibleRest) {
+        fullPlannedMinutes = flexibleMonthlyRegularMinutes({ month, termForDate });
+      } else for (const date of dates) {
         // Extend the first/last employed contract only for the hypothetical
         // full-calendar denominator. Never invent attendance or use terms that
         // became effective after this employee's termination date.
-        const term = date < periodStart ? firstTerm : date > periodEnd ? lastTerm : latest(employeeTerms, date);
+        const term = termForDate(date);
         const schedule = scheduleBounds(term, date), savedDay = dayMap.get(date);
         const restDay = term?.weekly_rest_day == null ? 0 : Number(term.weekly_rest_day);
         const dayType = savedDay?.day_type || (new Date(dateMs(date)).getUTCDay() === restDay ? "rest" : "work");
@@ -254,9 +348,11 @@
     }
     if (employedDates.length && monthlyPlannedMinutes <= 0) issue("월 기준시간이 0입니다. 급여와 추가급여를 확정하기 전에 근무표를 확인하세요 / Giờ chuẩn tháng bằng 0; kiểm tra lịch trước khi chốt lương");
     if (relevantTerms.some((term) => !isMonthlyNet(term))) issue("월중 급여 정산방식이 다릅니다. 월 전체 조건을 확인하세요 / Hình thức quyết toán thay đổi trong tháng; kiểm tra điều kiện cả tháng");
-    const scheduleKeys = new Set(activeTerms.map((term) => JSON.stringify([term.shift_start, term.shift_end, term.break_start, term.break_end, term.weekly_rest_day ?? 0])));
-    if (scheduleKeys.size > 1) warning("월중 근무시간·휴무 요일 변경을 적용일별로 반영했습니다. 월 기준시간과 날짜별 근무표를 확인하세요 / Đã áp dụng thay đổi giờ và ngày nghỉ theo ngày hiệu lực; kiểm tra lịch và giờ chuẩn tháng");
-    if (paidLeaveDays || unpaidLeaveDays || holidayDays) warning("휴가·공휴일의 예정시간은 월 기준시간에 포함합니다. 실제 출퇴근 없는 시간은 실근무에 더하지 않으며 부족시간으로 월급을 공제하지 않습니다 / Giờ lịch ngày nghỉ được tính vào chuẩn; không tạo giờ làm thực tế và không trừ lương tháng khi thiếu giờ");
+    const scheduleKeys = new Set(activeTerms.map((term) => JSON.stringify([term.shift_start, term.shift_end, term.break_start, term.break_end, flexibleRest ? null : term.weekly_rest_day ?? 0])));
+    if (scheduleKeys.size > 1) warning(flexibleRest
+      ? "월중 정상 근무시간 변경을 적용일별로 반영했습니다. / Đã áp dụng giờ làm việc theo từng ngày hiệu lực"
+      : "월중 근무시간·휴무 요일 변경을 적용일별로 반영했습니다. 월 기준시간과 날짜별 근무표를 확인하세요 / Đã áp dụng thay đổi giờ và ngày nghỉ theo ngày hiệu lực; kiểm tra lịch và giờ chuẩn tháng");
+    if (!flexibleRest && (paidLeaveDays || unpaidLeaveDays || holidayDays)) warning("휴가·공휴일의 예정시간은 월 기준시간에 포함합니다. 실제 출퇴근 없는 시간은 실근무에 더하지 않으며 부족시간으로 월급을 공제하지 않습니다 / Giờ lịch ngày nghỉ được tính vào chuẩn; không tạo giờ làm thực tế và không trừ lương tháng khi thiếu giờ");
     const pendingDates = [], reviewedDaily = base.daily.map((daily) => {
       const day = dayMap.get(daily.date), term = latest(employeeTerms, daily.date), schedule = scheduleBounds(term, daily.date);
       const hasCompletedWork = Boolean(daily.workIntervals?.length && !daily.isOpen && !daily.issues.length);
@@ -294,6 +390,23 @@
     const extra = calculateMonthlyExtra({ baseAmount, plannedMinutes: monthlyPlannedMinutes, extraMinutes: monthlyExtraPaidMinutes,
       salaryBasisAmount: monthlyExtraBasisAmount, salaryBasisMinutes: monthlyExtraBasisMinutes });
     const monthlyExtraHourlyRate = extra.hourlyRate, monthlyExtraAmount = employedDates.length ? extra.amount : 0;
+    const fullMonthPlannedMinutes = monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes;
+    const explicitOffDays = flexibleRest ? reviewedDaily.filter(daily => {
+      const day = dayMap.get(daily.date);
+      return withinEmployment(employee, daily.date) && isMonthlyNet(latest(employeeTerms, daily.date)) && isExplicitPayrollRestDay(day);
+    }) : [];
+    const deductionAttendance = explicitOffDays.some(daily => daily.date === first && daily.date < asOf)
+      ? [...previousWorkDateAttendance({ first, today: asOf, employee, terms: employeeTerms, days, records }), ...reviewedDaily]
+      : reviewedDaily;
+    const unpaidRestDeduction = flexibleRest ? calculateUnpaidRestDeduction({
+      month, today: asOf, attendance: deductionAttendance, maxAmount: baseAmount,
+      entries: explicitOffDays.map(daily => {
+        const term = latest(employeeTerms, daily.date);
+        return { daily, monthlySalary: term?.rate == null ? null : Number(term.rate), fullMonthPlannedMinutes,
+          scheduledMinutes: scheduledRegularMinutes(term, daily.date) };
+      }),
+    }) : null;
+    if (unpaidRestDeduction?.pendingDates.length) issue("초과 휴무일이 아직 끝나지 않았습니다. 휴무를 확인한 후 급여를 확정하세요 / Ngày nghỉ vượt mức chưa kết thúc; hãy xác nhận trước khi chốt lương");
     if (Number.isFinite(baseAmount)) wageBreakdown.push({ code: "monthly_base", label: "약정 월급 (시간 부족 공제 없음) / Lương tháng (không trừ giờ thiếu)",
       category: "base", date: first, dayType: "work", minutes: monthlyPlannedMinutes, rate: 0, multiplier: 1, rawAmount: baseAmount, amount: baseAmount });
     if (Number.isFinite(monthlyExtraAmount)) wageBreakdown.push({ code: "monthly_net_extra", label: "월 순초과시간 추가급여 / Tiền giờ vượt ròng trong tháng",
@@ -304,13 +417,14 @@
       monthlyPlannedMinutes, monthlyActualMinutes, monthlyBalanceMinutes, monthlyExtraMinutes, monthlyExtraAmount, monthlyExtraHourlyRate,
       ...(roundExtra ? { monthlyExtraPaidMinutes } : {}),
       monthlyProration, monthlyExpectedPayDate: textDate(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 5)),
+      ...(unpaidRestDeduction ? { unpaidRestDeduction } : {}),
       monthlyExtraBasisAmount, monthlyExtraBasisMinutes,
       monthlyExtraRateSource: fixedExtraRate !== null ? "fixed_full_time_rate"
         : monthlyProration ? "full_month_salary_divided_by_full_calendar_hours" : "base_salary_divided_by_planned_hours",
       minutes: monthlyActualMinutes, actualSeconds: monthlyActualSeconds, workedDays: reviewedDaily.filter((day) => day.actualSeconds > 0).length,
       monthlyActualSeconds, monthlyRoundingMinutes,
       monthlyCreditedMinutes: 0, monthlyPendingDays: pendingDates.length, monthlyReadyToFinalize: attendanceUnresolved + compensationUnresolved === 0,
-      scheduleDefaultUsed, plannedMinutes: monthlyPlannedMinutes, fullMonthPlannedMinutes: monthlyProration?.fullPlannedMinutes ?? monthlyPlannedMinutes, paidScheduledMinutes,
+      scheduleDefaultUsed, plannedMinutes: monthlyPlannedMinutes, fullMonthPlannedMinutes, paidScheduledMinutes,
       paidLeaveDays, unpaidLeaveDays, holidayDays, restDays, daily: reviewedDaily, ruleVersionIds: [], warnings,
       regularOvertimeMinutes: 0, restWorkMinutes: 0, holidayWorkMinutes: 0, nightMinutes: 0, nightOvertimeMinutes: 0,
       ruleUnresolved: ruleIssues.length, ruleIssues, attendanceUnresolved, compensationUnresolved, compensationIssues,
@@ -355,9 +469,9 @@
       daily: base.daily.map(day => ({ ...day, overtimeCandidates: [], nightCandidates: [], approvedOvertimeMinutes: 0, approvedNightMinutes: 0, statutoryAmount: 0 })) };
   }
 
-  function extendSummaries({ month, employees = [], terms = [], records = [], days = [], rules = [], baseSummaries, yearToDateRuns, today }) {
+  function extendSummaries({ month, employees = [], terms = [], records = [], days = [], conversions = [], rules = [], baseSummaries, yearToDateRuns, today }) {
     const dates = monthDates(month), first = dates[0], last = dates.at(-1);
-    days = buildEffectiveDays({ month, employees, terms, days });
+    days = buildEffectiveDays({ month, employees, terms, days, conversions });
     const calculated = core.summarizeMonth({ month, employees, terms, records, days, today });
     const serviceIds=new Set(employees.filter(employee=>employee.payee_type==="service").map(employee=>employee.id));
     const bases = (baseSummaries || calculated).filter(base=>!serviceIds.has(base.employee_id));
@@ -372,7 +486,7 @@
       }
       if (effectiveMonthTerms(employee, employeeTerms, dates).some(isMonthlyNet)) {
         const freshBase = calculated.find((row) => row.employee_id === base.employee_id) || base;
-        return monthlyNetSummary({ month, dates, employee, employeeTerms, days, base: freshBase, today });
+        return monthlyNetSummary({ month, dates, employee, employeeTerms, days, records, base: freshBase, today });
       }
       const dayMap = new Map(days.filter((day) => day.employee_id === base.employee_id).map((day) => [day.work_date, day]));
       const wageBreakdown = [], warnings = [...(base.warnings || [])], ruleIssues = [], ruleIds = new Set();
@@ -602,5 +716,5 @@
         yearToDateOvertimeMinutes: round(priorOt + totalOt), annualCoverageComplete: annualComplete, sources: SOURCES };
     });
   }
-  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, usesMonthlyPayRounding, fullTimeExtraHourlyRate, roundPaidMinutes, allocatePaidMinutes, allocateHourlyPayForMonth, calculateMonthlyExtra, extendSummaries });
+  root.DGV_PAYROLL_RULES = Object.freeze({ DEFAULTS, SOURCES, validateRule, createMonthSchedule, buildEffectiveDays, isExplicitPayrollRestDay, usesMonthlyPayRounding, usesFlexibleMonthlyRest, fullTimeExtraHourlyRate, roundPaidMinutes, allocatePaidMinutes, allocateHourlyPayForMonth, calculateMonthlyExtra, calculateUnpaidRestDeduction, flexibleMonthlyRegularMinutes, scheduledRegularMinutes, previousWorkDateAttendance, extendSummaries });
 })(typeof globalThis !== "undefined" ? globalThis : window);

@@ -28,14 +28,24 @@
   form.querySelector(".check").hidden=true;
   form.querySelector(".actions").insertAdjacentHTML("beforebegin",'<div class="form-grid"><label>연락처 / Điện thoại<input name="phone" maxlength="50" /></label><label>직원 유형 / Loại nhân viên<select name="employment_type"><option value="full_time">정규직 / Toàn thời gian</option><option value="part_time">파트타임 / Bán thời gian</option></select></label><label>입사일 / Ngày vào làm<input name="hire_date" type="date" /></label><label>퇴사일 / Ngày nghỉ việc<input name="termination_date" type="date" /></label><label>고용상태 / Trạng thái<select name="employment_status"><option value="active">재직 / Đang làm</option><option value="leave">휴직 / Tạm nghỉ</option><option value="terminated">퇴사 / Đã nghỉ</option></select></label><label>기본 지급방법 / Cách trả<select name="payment_method"><option value="cash">현금 / Tiền mặt</option><option value="bank">이체 / Chuyển khoản</option><option value="mixed">혼합 / Kết hợp</option></select></label></div>');
   $("termsForm").querySelector(".form-grid").insertAdjacentHTML("beforeend",`<label id="monthlySettlementLabel">월급 정산방식 / Cách tính lương tháng<select name="monthly_settlement"><option value="monthly_net">월 전체 시간 합산 / Bù trừ giờ cả tháng</option><option value="statutory">일별 승인수당 / Phụ cấp từng ngày đã duyệt</option></select></label><label id="weeklyRestLabel">주 1회 기본 휴무 / Ngày nghỉ hằng tuần<select name="weekly_rest_day">${weekdays.map((label,day)=>`<option value="${day}">${label}</option>`).join("")}</select><span class="muted">날짜별 휴무는 달력에서 변경 / Đổi từng ngày trên lịch</span></label><label id="statutoryHourlyLabel">일별 승인수당 기준 시급 VND / Đơn giá phụ cấp ngày<input name="overtime_hourly_rate" type="number" min="0" max="1000000000" step="1" /><span class="muted">비워두면 설정된 월 소정시간·계약시간으로 산정 / Để trống để tính theo giờ đã thiết lập</span></label>`);
-  $("termsForm").querySelector(".actions").insertAdjacentHTML("beforebegin",'<p id="monthlyNetHelp" class="notice">월 기준시간 이하도 기본 월급을 유지합니다. 2026년 11월 급여부터 정규직 월 순초과분에는 고정 초과 시급을 적용합니다.<br />Giữ lương cơ bản khi thiếu giờ. Từ kỳ lương tháng 11/2026, phần vượt ròng của nhân viên toàn thời gian dùng đơn giá cố định.</p>');
+  $("termsForm").querySelector(".actions").insertAdjacentHTML("beforebegin",'<p id="monthlyNetHelp" class="notice"></p>');
   $("termsForm").querySelector(".actions").insertAdjacentHTML("beforebegin",'<p id="partTimeHelp" class="notice" hidden>파트타임은 점심·휴게시간을 차감하지 않습니다. 2026년 11월 급여부터 월 실제 근무 합계를 30분 단위로 환산해 시급을 적용합니다.<br />Bán thời gian không trừ giờ nghỉ trưa. Từ kỳ lương tháng 11/2026, tổng giờ làm tháng được quy đổi theo mỗi 30 phút để tính lương.</p>');
   const selectedPartTime=()=>state.employees.find(e=>e.id===state.selected)?.employment_type==="part_time";
+  function flexibleMonthlyTerm(term,month,employee){
+    return Boolean(employee && employee.employment_type!=="part_time" && term?.pay_type==="monthly" &&
+      term.monthly_settlement==="monthly_net" && window.DGV_PAYROLL_RULES?.usesFlexibleMonthlyRest?.(month));
+  }
   function syncTermsForm(){
     const form=$("termsForm"),type=field(form,"pay_type").value,monthly=type==="monthly",hourly=type==="hourly",partTime=selectedPartTime(),net=monthly&&field(form,"monthly_settlement").value==="monthly_net";
+    const employee=state.employees.find(e=>e.id===state.selected);
+    const month=field(form,"effective_from").value.slice(0,7)||$("month").value;
+    const flexible=flexibleMonthlyTerm({pay_type:type,monthly_settlement:field(form,"monthly_settlement").value},month,employee);
     $("termsRateLabel").textContent=hourly?"시급 VND / Đơn giá mỗi giờ":monthly?"기본 월급 VND / Lương tháng":"일급 VND / Đơn giá mỗi ngày";
     field(form,"rate").min=hourly?"1":"0";
-    $("monthlySettlementLabel").hidden=!monthly;$("weeklyRestLabel").hidden=!net;$("monthlyNetHelp").hidden=!net;
+    $("monthlySettlementLabel").hidden=!monthly;$("weeklyRestLabel").hidden=!net||flexible;$("monthlyNetHelp").hidden=!net;
+    $("monthlyNetHelp").textContent=flexible
+      ?"월 기준시간은 (달력 일수 − 4일) × 하루 순근무시간입니다. 실제 쉰 날짜는 달력에 저장하세요. 월 4일까지 유급이며 5일째부터 공제됩니다. / Giờ chuẩn tháng = (số ngày theo lịch − 4) × giờ làm chuẩn mỗi ngày sau khi trừ giờ nghỉ. Lưu ngày thực tế nghỉ trên lịch. Tối đa 4 ngày có lương, từ ngày thứ 5 bị khấu trừ."
+      :"월 기준시간 이하도 기본 월급을 유지합니다. / Giữ lương cơ bản khi thiếu giờ.";
     $("statutoryHourlyLabel").hidden=net||(hourly&&partTime);field(form,"overtime_hourly_rate").disabled=net||(hourly&&partTime);
     $("partTimeHelp").hidden=!partTime;$("termsBreakHelp").hidden=partTime;
     for(const name of ["break_start","break_end"]){field(form,name).closest("label").hidden=partTime;field(form,name).disabled=partTime;}
@@ -54,7 +64,7 @@
     if(values.monthly_settlement==="monthly_net"||(hourly&&selectedPartTime()))values.overtime_hourly_rate=null;
     if(selectedPartTime()){values.break_start="00:00";values.break_end="00:00";}
   }
-  for(const name of ["pay_type","monthly_settlement"])field($("termsForm"),name).addEventListener("change",syncTermsForm);
+  for(const name of ["pay_type","monthly_settlement","effective_from"])field($("termsForm"),name).addEventListener("change",syncTermsForm);
   syncTermsForm();
   $("dayForm").querySelector(".actions").insertAdjacentHTML("beforebegin",'<fieldset class="approval-box"><legend>추가·야간근무 승인 / Duyệt làm thêm &amp; ban đêm</legend><button id="fillCandidates" type="button" class="quiet">실제 후보 구간 채우기 / Điền giờ thực tế</button><label>연장 구간 / Khoảng làm thêm<textarea name="overtime_intervals" placeholder="2026-10-01 20:00 / 2026-10-01 21:00"></textarea></label><label class="check"><input name="overtime_approved" type="checkbox" /> 연장근무 승인 / Duyệt làm thêm</label><label>야간 구간 / Khoảng ban đêm<textarea name="night_intervals" placeholder="2026-10-01 22:00 / 2026-10-02 01:00"></textarea></label><label class="check"><input name="night_approved" type="checkbox" /> 야간근무 승인 / Duyệt ban đêm</label><label>승인 근거 / Lý do duyệt<input name="approval_reason" maxlength="500" /></label><p class="muted">구간은 한 줄에 시작 / 종료 형식으로 입력합니다. / Mỗi dòng: bắt đầu / kết thúc.</p></fieldset>');
   dialog("sensitiveDialog",`<form id="sensitiveForm"><h2>은행·세무 정보 / Thông tin ngân hàng &amp; thuế</h2><p class="muted">암호화하여 보관하며 관리자만 열람할 수 있습니다. 필요한 정보만 입력하세요. / Lưu mã hóa, chỉ quản trị được xem.</p>${[["bank_name","은행 / Ngân hàng"],["bank_account","계좌번호 / Số tài khoản"],["account_holder","예금주 / Chủ tài khoản"],["national_id","신분증 번호 (주민등록번호·CCCD) / Số định danh (CCCD/CMND)"],["tax_id","세금코드 / Mã số thuế"]].map(([name,label])=>`<label>${label}<input name="${name}" maxlength="300" autocomplete="off" /></label>`).join("")}<label>변경 사유 / Lý do<input name="reason" required maxlength="500" /></label>${actions}</form>`);
@@ -153,6 +163,35 @@
     clearTaxPreview();
     if(!state.rules?.length)$("ruleHistory").innerHTML='<p class="muted">월 합산 방식은 직원의 급여·근무조건을 등록하면 계산됩니다. / Nhập điều kiện nhân viên để tính bù trừ tháng.</p>';
   }
+  function renderUnpaidRestSummary(deduction,keepDetailsOpen=false){
+    const previous=$("unpaidRestSummary");
+    if(!deduction){previous?.remove();return;}
+    const open=keepDetailsOpen&&previous?.querySelector("details")?.open?" open":"";
+    const unpaidDates=new Set(deduction.dates);
+    const paidDates=deduction.countedDates.filter(date=>!unpaidDates.has(date));
+    const amount=deduction.amount==null?"미산정 / Chưa tính":money(deduction.amount)+" VND";
+    const cap=Number.isFinite(deduction.uncappedAmount) && Number.isFinite(deduction.amount) && deduction.uncappedAmount>deduction.amount
+      ? `<small class="muted">산정액 / Số tiền tính được ${money(deduction.uncappedAmount)} VND · 기본급 한도 적용 / Giới hạn theo lương cơ bản</small>` : "";
+    const dateList=dates=>dates.map(date=>`<time datetime="${esc(date)}">${esc(date)}</time>`).join(", ");
+    const basis=deduction.basis.map(day=>{
+      const formula=day.rawAmount==null?"근무조건을 확인하세요. / Kiểm tra điều kiện làm việc."
+        : `${money(day.monthlySalary)} VND × ${hours(day.scheduledMinutes)} ÷ ${hours(day.fullMonthPlannedMinutes)} = ${hourlyMoney(day.rawAmount)} VND`;
+      return `<li><time datetime="${esc(day.date)}">${esc(day.date)}</time> · ${formula}</li>`;
+    }).join("");
+    const amountLabel=`자동 공제 / Khấu trừ tự động <strong data-testid="month-rest-deduction">${amount}</strong>`;
+    const details=deduction.countedDates.length?`<details${open}><summary>${amountLabel} · 날짜와 근거 / Ngày nghỉ và cách tính</summary>
+      ${cap}
+      <p class="muted">달력에 저장한 지난 휴무일을 집계합니다. 월 4일까지 유급입니다. / Tính các ngày nghỉ đã lưu trên lịch và đã qua. Tối đa 4 ngày có lương.</p>
+      ${paidDates.length?`<p>유급 휴무 / Ngày nghỉ có lương · ${dateList(paidDates)}</p>`:""}
+      ${basis?`<p>무급 휴무 / Ngày nghỉ không lương · 월급 × 하루 순근무시간 ÷ 월 기준시간 / Lương tháng × giờ chuẩn ngày ÷ giờ chuẩn tháng</p><ul>${basis}</ul>`:""}
+    </details>`:`<div>${amountLabel}</div>`;
+    const summary=`<section id="unpaidRestSummary" class="notice" aria-labelledby="unpaidRestTitle">
+      <div><strong id="unpaidRestTitle">월 휴무 / Ngày nghỉ trong tháng</strong> <strong data-testid="month-rest-count">${deduction.countedDates.length}</strong>일 · 유급 / Có lương <strong data-testid="month-rest-paid-count">${paidDates.length}</strong>일 · 무급 / Không lương <strong data-testid="month-rest-unpaid-count">${unpaidDates.size}</strong>일</div>
+      ${details}
+    </section>`;
+    if(previous)previous.outerHTML=summary;
+    else ($("monthlyTimeSummary")||$("detailSummary")).insertAdjacentHTML("afterend",summary);
+  }
   function renderDetail(row,run) {
     const employee=state.employees.find(e=>e.id===row.employee_id),shown=run?.snapshot||row;
     const monthly=shown.settlementMode==="monthly_net",hourly=shown.settlementMode==="hourly_actual";
@@ -172,12 +211,18 @@
     if(monthly){
       const balance=Number(shown.monthlyBalanceMinutes||0),sign=balance<0?"−":balance>0?"+":"";
       const fixedRate=shown.monthlyExtraRateSource==="fixed_full_time_rate";
+      const flexible=!!shown.unpaidRestDeduction;
+      const scheduleNote=flexible
+        ? "<br />월 기준시간은 (달력 일수 − 4일) × 하루 순근무시간으로 계산합니다. / Giờ chuẩn tháng bằng số ngày theo lịch trừ 4, nhân với giờ làm chuẩn mỗi ngày."
+        : shown.scheduleDefaultUsed?"<br />주 1회 기본 휴무 적용 · 휴무일은 달력에서 변경 / Lịch nghỉ một ngày mỗi tuần; đổi trên lịch.":"";
       const rateLabel=fixedRate?"고정 초과 시급 / Đơn giá vượt giờ cố định":"자동 계산 시급 / Đơn giá giờ tự tính";
       const rateNote=fixedRate
-        ? "순초과시간에 고정 시급 적용 · 부족해도 기본급 유지 / Chỉ áp dụng đơn giá cố định cho phần giờ vượt; giữ lương cơ bản khi thiếu giờ."
+        ? flexible
+          ? "월 순초과시간에 고정 시급을 적용합니다. 무급 휴무 공제는 월 휴무 집계에 표시됩니다. / Áp dụng đơn giá cố định cho giờ vượt ròng. Xem khấu trừ ngày nghỉ không lương trong mục ngày nghỉ tháng."
+          : "순초과시간에 고정 시급 적용 · 부족해도 기본급 유지 / Chỉ áp dụng đơn giá cố định cho phần giờ vượt; giữ lương cơ bản khi thiếu giờ."
         : "기본 월급 ÷ 월 기준시간으로 시급 자동 계산 · 부족해도 기본급 유지 · 월 순초과분만 추가 지급 / Đơn giá = lương cơ bản ÷ giờ chuẩn tháng; giữ lương khi thiếu giờ, chỉ trả phần vượt. 금액은 시급을 반올림하지 않고 계산한 뒤 정수 VND로 반올림합니다. / Chỉ làm tròn số tiền cuối cùng.";
       const roundNote=shown.monthlyExtraPaidMinutes===undefined?"":"<br />월 순초과시간을 30분 단위로 계산하며, 나머지가 20분 이상이면 올림합니다. / Giờ vượt trong tháng tính theo mỗi 30 phút, làm tròn lên khi dư từ 20 phút.";
-      $("detailSummary").innerHTML=`<div class="monthly-time-grid" id="monthlyTimeSummary"><div><small>월 기준시간 / Giờ chuẩn tháng</small><strong data-testid="month-plan">${hours(shown.monthlyPlannedMinutes)}</strong></div><div><small>실제 근무 / Giờ thực tế</small><strong data-testid="month-actual">${hours(shown.monthlyActualMinutes)}</strong></div><div><small>초과·부족 / Chênh lệch</small><strong data-testid="month-balance">${sign}${hours(balance)}</strong></div><div><small>추가 지급 대상 / Phút được trả thêm</small><strong data-testid="month-extra">${hours(shown.monthlyExtraPaidMinutes??shown.monthlyExtraMinutes)}</strong></div></div><p>${rateLabel} <strong data-testid="month-hourly-rate">${hourlyMoney(shown.monthlyExtraHourlyRate)} VND</strong> · 월 초과수당 / Tiền vượt tháng <strong data-testid="month-extra-amount">${money(shown.monthlyExtraAmount)} VND</strong></p><p class="muted">${rateNote}${roundNote}${shown.scheduleDefaultUsed?"<br />주 1회 기본 휴무 적용 · 휴무일은 달력에서 변경 / Lịch nghỉ một ngày mỗi tuần; đổi trên lịch.":""}${!run&&$("month").value>=today().slice(0,7)?"<br />현재까지 기록된 근무시간과 월 전체 기준시간을 비교한 예상값입니다. / Dự kiến theo giờ đã ghi và chuẩn cả tháng.":""}${run?"<br />확정 당시 월 정산 내역입니다. / Bản đối chiếu khi chốt lương.":""}</p>`;
+      $("detailSummary").innerHTML=`<div class="monthly-time-grid" id="monthlyTimeSummary"><div><small>월 기준시간 / Giờ chuẩn tháng</small><strong data-testid="month-plan">${hours(shown.monthlyPlannedMinutes)}</strong></div><div><small>실제 근무 / Giờ thực tế</small><strong data-testid="month-actual">${hours(shown.monthlyActualMinutes)}</strong></div><div><small>초과·부족 / Chênh lệch</small><strong data-testid="month-balance">${sign}${hours(balance)}</strong></div><div><small>추가 지급 대상 / Phút được trả thêm</small><strong data-testid="month-extra">${hours(shown.monthlyExtraPaidMinutes??shown.monthlyExtraMinutes)}</strong></div></div><p>${rateLabel} <strong data-testid="month-hourly-rate">${hourlyMoney(shown.monthlyExtraHourlyRate)} VND</strong> · 월 초과수당 / Tiền vượt tháng <strong data-testid="month-extra-amount">${money(shown.monthlyExtraAmount)} VND</strong></p><p class="muted">${rateNote}${roundNote}${scheduleNote}${!run&&$("month").value>=today().slice(0,7)?"<br />현재까지 기록된 근무시간과 월 전체 기준시간을 비교한 예상값입니다. / Dự kiến theo giờ đã ghi và chuẩn cả tháng.":""}${run?"<br />확정 당시 월 정산 내역입니다. / Bản đối chiếu khi chốt lương.":""}</p>`;
     }
     if(shown.settlementMode==="monthly_net"){
       const payDate=shown.monthlyExpectedPayDate||app.bounds($("month").value).end.slice(0,7)+"-05";
@@ -188,11 +233,20 @@
       }
     }
     const employeeTerms=state.terms.filter(t=>t.employee_id===row.employee_id&&t.pay_type==="monthly"&&t.monthly_settlement==="monthly_net").sort((a,b)=>b.effective_from.localeCompare(a.effective_from));
-    if(employeeTerms.length){const term=employeeTerms[0];$("termsList").insertAdjacentHTML("beforeend",`<p class="muted">월 합산 정산 / Bù trừ cả tháng<br />주 1회 휴무 / Nghỉ mỗi tuần: ${esc(weekdays[term.weekly_rest_day??0])} · 달력 지정 우선 / Ưu tiên ngày trên lịch</p>`);}
+    if(employeeTerms.length){
+      const restText=shown.unpaidRestDeduction
+        ?"실제 쉰 날짜를 달력에 저장 · 월 4일까지 유급 / Lưu ngày nghỉ thực tế trên lịch · tối đa 4 ngày có lương"
+        :`주 1회 휴무 / Nghỉ mỗi tuần: ${esc(weekdays[employeeTerms[0].weekly_rest_day??0])} · 달력 지정 우선 / Ưu tiên ngày trên lịch`;
+      $("termsList").insertAdjacentHTML("beforeend",`<p class="muted">월 합산 정산 / Bù trừ cả tháng<br />${restText}</p>`);
+    }
+    renderUnpaidRestSummary(shown.unpaidRestDeduction);
     $("detailTitle").insertAdjacentHTML("afterend",'<div class="actions advanced-detail-actions"><button class="quiet" id="sensitiveInfo">은행·세무 정보 / Thông tin bảo mật</button><button class="quiet" id="monthSchedule">월 근무표 / Lịch tháng</button><button class="quiet" id="viewAudit">변경 이력 / Lịch sử</button></div>');
     // renderDetail can run repeatedly without rebuilding its surrounding heading.
     document.querySelectorAll(".advanced-detail-actions").forEach((node,index)=>{if(index)node.remove();});
-    if(!hourly)$("detailSummary").insertAdjacentHTML("beforeend",`<p class="muted">${employee?.employment_type==="part_time"?"파트타임 / Bán thời gian":"정규직 / Toàn thời gian"} · 소정시간 / Giờ kế hoạch ${hours(shown.plannedMinutes||0)} · 유급휴가 / Nghỉ có lương ${shown.paidLeaveDays||0}일 · 무급 / Không lương ${shown.unpaidLeaveDays||0}일 · 공휴일 / Lễ ${shown.holidayDays||0}일</p>`);
+    if(!hourly){
+      const legacyUnpaid=shown.unpaidRestDeduction?"":` · 무급 / Không lương ${shown.unpaidLeaveDays||0}일`;
+      $("detailSummary").insertAdjacentHTML("beforeend",`<p class="muted">${employee?.employment_type==="part_time"?"파트타임 / Bán thời gian":"정규직 / Toàn thời gian"} · 소정시간 / Giờ kế hoạch ${hours(shown.plannedMinutes||0)} · 유급휴가 / Nghỉ phép có lương ${shown.paidLeaveDays||0}일${legacyUnpaid} · 공휴일 / Lễ ${shown.holidayDays||0}일</p>`);
+    }
     // Daily records remain current after finalization; schedule comparisons do
     // not apply to hourly-actual pay, and must reappear for other employees.
     for(const tr of $("dailyBody").closest("table").querySelectorAll("thead tr,tbody tr"))for(const index of [4,5,6])if(tr.children.length===8)tr.children[index].hidden=row.settlementMode==="hourly_actual";
@@ -201,10 +255,16 @@
     if(!run){
       $("reviewArea").insertAdjacentHTML("beforeend",'<button id="saveReview" class="quiet">검토내용 저장 / Lưu duyệt</button>');
       $("saveReview").disabled=!!row.attendanceUnresolved;
-      if(row.baseAmount!=null)$("draftTotal").textContent=money(row.baseAmount+(row.statutoryAmount||0)+(row.monthlyExtraAmount||0))+" VND";
+      if(row.baseAmount!=null){
+        const total=app.estimatedPay(row);
+        $("draftTotal").textContent=total==null?"미산정 / Chưa tính":money(total)+" VND";
+      }
       const reviewed=(state.reviews||[]).filter(r=>r.employee_id===row.employee_id&&r.month===$("month").value+"-01"&&Number(r.source_revision)===state.revision).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))[0]?.snapshot;
       if(reviewed?.reviewedAmounts){
-        $("allowances").value=reviewed.reviewedAmounts.allowances;$("deductions").value=reviewed.reviewedAmounts.deductions;$("adjustmentNote").value=reviewed.adjustmentNote||"";
+        $("allowances").value=reviewed.reviewedAmounts.allowances;
+        $("deductions").value=reviewed.reviewedAmounts.manualDeductions
+          ?? (reviewed.unpaidRestDeduction ? 0 : reviewed.reviewedAmounts.deductions);
+        $("adjustmentNote").value=reviewed.adjustmentNote||"";
         if($("reviewedBase")&&reviewed.reviewedBase){$("reviewedBase").value=reviewed.reviewedBase.amount;$("reviewedBaseReason").value=reviewed.reviewedBase.reason;}
         try{const values=app.draft();$("draftTotal").textContent=money(values.total)+" VND";renderMonthlyDraft(values);}catch{ /* Incomplete drafts remain blocked by normal validation. */ }
       }
@@ -277,8 +337,8 @@
     const summaries=[];let cursor=fromDate.slice(0,7);
     while(cursor<=toDate.slice(0,7)){
       const historical=window.DGV_PAYROLL_CONVERSIONS?.historicalEmployees(employees,conversions,cursor)||employees;
-      const effectiveDays=DGV_PAYROLL_RULES.buildEffectiveDays({month:cursor,employees:historical,terms,days}),base=DGV_PAYROLL_CORE.summarizeMonth({month:cursor,employees:historical,terms,records,days:effectiveDays,today:today()});
-      let checked=DGV_PAYROLL_RULES.extendSummaries({month:cursor,employees:historical,terms,records,days:effectiveDays,baseSummaries:base,rules:[],today:today()});
+      const effectiveDays=DGV_PAYROLL_RULES.buildEffectiveDays({month:cursor,employees:historical,terms,days,conversions}),base=DGV_PAYROLL_CORE.summarizeMonth({month:cursor,employees:historical,terms,records,days:effectiveDays,today:today()});
+      let checked=DGV_PAYROLL_RULES.extendSummaries({month:cursor,employees:historical,terms,records,days:effectiveDays,conversions,baseSummaries:base,rules:[],today:today()});
       if(window.DGV_PAYROLL_CONVERSIONS)checked=DGV_PAYROLL_CONVERSIONS.extendSummaries({month:cursor,employees,terms,records,days:effectiveDays,baseSummaries:checked,conversions,today:today()});
       for(const row of base){const enhanced=checked.find(r=>r.employee_id===row.employee_id),net=["monthly_net","employment_segments"].includes(enhanced?.settlementMode);row.daily=(net?enhanced.daily:row.daily).filter(d=>d.date>=fromDate&&d.date<=toDate);const displayed=row.daily.reduce((n,d)=>n+d.minutes,0);row.minutes=net?Math.floor(row.daily.reduce((n,d)=>n+Number(d.actualSeconds||0),0)/60):displayed;row.rangeRoundingMinutes=row.minutes-displayed;summaries.push(row);}
       cursor=app.bounds(cursor).end.slice(0,7);
@@ -295,13 +355,23 @@
   }
   function renderMonthlyDraft(values) {
     if($("paymentTotals"))$("paymentTotals").innerHTML=paymentBalanceHtml(values.total,app.paidForEmployee(values.row.employee_id),false);
+    if(values.unpaidRestDeduction)renderUnpaidRestSummary(values.unpaidRestDeduction,true);
     if(values.row.settlementMode!=="monthly_net")return;
     const rate=document.querySelector('[data-testid="month-hourly-rate"]'),extra=document.querySelector('[data-testid="month-extra-amount"]');
     if(rate)rate.textContent=hourlyMoney(values.monthlyExtraHourlyRate)+" VND";
     if(extra)extra.textContent=money(values.monthlyExtraAmount)+" VND";
   }
   function reviewSnapshot(values) {
-    const snapshot={...values.row,adjustmentNote:values.note,calculationVersion:values.row.settlementMode==="employment_segments"?4:3,reviewedAmounts:{baseAmount:values.baseAmount,statutoryAmount:values.statutoryAmount,monthlyExtraAmount:values.monthlyExtraAmount,allowances:values.allowances,deductions:values.deductions,total:values.total}};
+    const snapshot={
+      ...values.row,
+      ...(values.unpaidRestDeduction?{unpaidRestDeduction:values.unpaidRestDeduction}:{}),
+      adjustmentNote:values.note,
+      calculationVersion:values.row.settlementMode==="employment_segments"?4:3,
+      reviewedAmounts:{
+        baseAmount:values.baseAmount,statutoryAmount:values.statutoryAmount,monthlyExtraAmount:values.monthlyExtraAmount,
+        allowances:values.allowances,deductions:values.deductions,manualDeductions:values.manualDeductions,total:values.total
+      }
+    };
     if(values.row.settlementMode==="monthly_net"){snapshot.baseAmount=values.baseAmount;snapshot.monthlyExtraAmount=values.monthlyExtraAmount;snapshot.monthlyExtraHourlyRate=values.monthlyExtraHourlyRate;snapshot.monthlyExtraBasisAmount=values.monthlyExtraBasisAmount;snapshot.monthlyExtraBasisMinutes=values.monthlyExtraBasisMinutes;snapshot.monthlyExtraRateSource=values.row.monthlyExtraRateSource==="fixed_full_time_rate"?"fixed_full_time_rate":!values.manual&&snapshot.monthlyProration?.applied?"full_month_salary_divided_by_full_calendar_hours":"base_salary_divided_by_planned_hours";snapshot.wageBreakdown=[{code:"monthly_base",label:snapshot.monthlyProration?.applied?"재직기간 비례 기본급 (시간 부족 공제 없음) / Lương theo thời gian làm việc (không trừ giờ thiếu)":"약정 월급 (시간 부족 공제 없음) / Lương tháng (không trừ giờ thiếu)",category:"base",minutes:snapshot.monthlyPlannedMinutes,rate:0,multiplier:1,rawAmount:values.baseAmount,amount:values.baseAmount},{code:"monthly_net_extra",label:"월 순초과시간 추가급여 / Tiền giờ vượt ròng trong tháng",category:"monthly_extra",minutes:snapshot.monthlyExtraPaidMinutes??snapshot.monthlyExtraMinutes,rate:values.monthlyExtraHourlyRate,multiplier:1,rawAmount:values.monthlyExtraBasisAmount*(snapshot.monthlyExtraPaidMinutes??snapshot.monthlyExtraMinutes)/values.monthlyExtraBasisMinutes,amount:values.monthlyExtraAmount}];}
     if(values.manual){snapshot.originalUnresolved=values.row.unresolved;snapshot.unresolved=0;snapshot.reviewedBase={amount:values.baseAmount,reason:values.reviewedReason};}
     return snapshot;
@@ -384,9 +454,9 @@
         ]);
         if(!current())return;
         const conversions=input.conversions||[],historical=window.DGV_PAYROLL_CONVERSIONS?.historicalEmployees(employees,conversions,month)||employees;
-        const effectiveDays=DGV_PAYROLL_RULES.buildEffectiveDays({month,employees:historical,terms,days});
+        const effectiveDays=DGV_PAYROLL_RULES.buildEffectiveDays({month,employees:historical,terms,days,conversions});
         const baseSummaries=DGV_PAYROLL_CORE.summarizeMonth({month,employees:historical,terms,records,days:effectiveDays,today:today()});
-        let calculated=DGV_PAYROLL_RULES.extendSummaries({month,employees:historical,terms,records,days:effectiveDays,rules,baseSummaries,yearToDateRuns:input.runs,today:today()});
+        let calculated=DGV_PAYROLL_RULES.extendSummaries({month,employees:historical,terms,records,days:effectiveDays,conversions,rules,baseSummaries,yearToDateRuns:input.runs,today:today()});
         if(window.DGV_PAYROLL_CONVERSIONS)calculated=DGV_PAYROLL_CONVERSIONS.extendSummaries({month,employees,terms,records,days:effectiveDays,rules,baseSummaries:calculated,conversions,today:today()});
         summaries.push(...calculated.map(row=>({...row,month})));
       }
@@ -586,10 +656,31 @@
   $("previewTax").addEventListener("click",()=>task(previewTax));
   $("exportKind").addEventListener("change",clearTaxPreview);
   $("taxPreview").addEventListener("change",()=>{const checked=$("taxReviewed").checked;$("downloadTax").disabled=!checked;$("printTax").disabled=!checked;});
+  function scheduleContext(){
+    const month=$("month").value,employee=state.employees.find(e=>e.id===state.selected);
+    const term=termForMonth(state.selected),net=term?.pay_type==="monthly"&&term?.monthly_settlement==="monthly_net";
+    const flexible=Boolean(app.selected()?.unpaidRestDeduction)||flexibleMonthlyTerm(term,month,employee);
+    return {month,employee,term,net,flexible};
+  }
+  function openMonthSchedule(){
+    const {month,term,net,flexible}=scheduleContext(),form=$("scheduleForm");
+    const rule=(state.rules||[]).filter(r=>r.effective_from<=month+"-01").sort((a,b)=>b.effective_from.localeCompare(a.effective_from)).at(-1)||initialRules;
+    form.querySelector(".weekday-options").hidden=flexible;
+    form.querySelectorAll('input[name="rest"]').forEach(input=>{
+      input.type=net?"radio":"checkbox";
+      input.disabled=flexible;
+      input.checked=!flexible&&(net?Number(input.value)===Number(term.weekly_rest_day??0):rule.default_weekly_rest_days.includes(Number(input.value)));
+    });
+    form.querySelector("p").textContent=flexible
+      ?"빈 날짜는 근무일로 채우고 저장한 휴무는 보존합니다. 실제 휴무일은 달력에서 날짜별로 지정하세요. / Điền ngày trống là ngày làm và giữ ngày nghỉ đã lưu. Chọn từng ngày nghỉ thực tế trên lịch."
+      :net?"주 1회 휴무를 선택하세요. 이 달의 기존 날짜별 지정은 보존합니다. / Chọn một ngày nghỉ mỗi tuần; giữ nguyên ngày đã đặt trong tháng."
+      :"기존에 지정한 날짜는 보존하고 빈 날짜만 채웁니다. / Giữ nguyên ngày đã đặt.";
+    openDialog("scheduleDialog");
+  }
   document.addEventListener("click",event=>{
     const button=event.target.closest("button");if(!button||state.busy)return;
     if(button.id==="sensitiveInfo")task(async()=>{const generation=++sensitiveGeneration,employeeId=state.selected;const data=await result(db.rpc("payroll_get_sensitive",{p_employee_id:employeeId}));if(!state.loaded||generation!==sensitiveGeneration||employeeId!==state.selected)return;$("sensitiveForm").reset();$("sensitiveForm").dataset.employeeId=employeeId;$("sensitiveForm").dataset.revision=String(state.revision);for(const name of ["bank_name","bank_account","account_holder","national_id","tax_id"])field($("sensitiveForm"),name).value=data?.[name]||"";openDialog("sensitiveDialog");});
-    if(button.id==="monthSchedule"){const term=termForMonth(state.selected),net=term?.pay_type==="monthly"&&term?.monthly_settlement==="monthly_net",rule=(state.rules||[]).filter(r=>r.effective_from<=$("month").value+"-01").sort((a,b)=>a.effective_from.localeCompare(b.effective_from)).at(-1)||initialRules;document.querySelectorAll('#scheduleForm input[name="rest"]').forEach(input=>{input.type=net?"radio":"checkbox";input.checked=net?Number(input.value)===Number(term.weekly_rest_day??0):rule.default_weekly_rest_days.includes(Number(input.value));});$("scheduleForm").dataset.monthlyNet=String(net);$("scheduleForm").querySelector("p").textContent=net?"주 1회 휴무를 선택하세요. 이 달의 기존 날짜별 지정은 보존합니다. / Chọn một ngày nghỉ mỗi tuần; giữ nguyên ngày đã đặt trong tháng.":"기존에 지정한 날짜는 보존하고 빈 날짜만 채웁니다. / Giữ nguyên ngày đã đặt.";openDialog("scheduleDialog");}
+    if(button.id==="monthSchedule")openMonthSchedule();
     if(button.id==="viewAudit")task(showAudit);
     if(button.id==="saveReview")task(async()=>{const values={...app.draft(),revision:state.revision,month:$("month").value};await recordReview(values,reviewSnapshot(values));await load();notice("관리자 검토를 기록했습니다. / Đã lưu duyệt của quản trị.");});
     if(button.id==="newRule"){const form=$("ruleForm"),rule=(state.rules||[]).slice().sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0]||initialRules;form.reset();for(const name of [...Object.keys(ruleLabels),"night_start","night_end","monthly_proration","monthly_hour_basis"])field(form,name).value=rule[name]??"";field(form,"ot_enabled").checked=!!rule.ot_enabled;field(form,"effective_from").value=today();openDialog("ruleDialog");}
@@ -609,7 +700,22 @@
   $("sensitiveForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const form=$("sensitiveForm"),data=Object.fromEntries(["bank_name","bank_account","account_holder","national_id","tax_id"].map(name=>[name,field(form,name).value.trim()]));await result(db.rpc("payroll_set_sensitive",{p_employee_id:form.dataset.employeeId,p_data:data,p_reason:field(form,"reason").value.trim(),p_expected_revision:Number(form.dataset.revision)}));$("sensitiveDialog").close();await load();notice("민감정보를 암호화하여 저장했습니다. / Đã lưu thông tin mã hóa.");});});
   $("sensitiveDialog").addEventListener("close",()=>{sensitiveGeneration++;$("sensitiveForm").reset();delete $("sensitiveForm").dataset.employeeId;delete $("sensitiveForm").dataset.revision;});
   $("archiveDialog").addEventListener("close",()=>$("archiveForm").reset());
-  $("scheduleForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const restDays=[...document.querySelectorAll('#scheduleForm input[name="rest"]:checked')].map(i=>Number(i.value));if($("scheduleForm").dataset.monthlyNet==="true"&&restDays.length!==1)throw new Error("주 1회 휴무 요일을 선택하세요. / Chọn một ngày nghỉ mỗi tuần.");const existing=new Set(state.days.filter(d=>d.employee_id===state.selected).map(d=>d.work_date));const created=DGV_PAYROLL_RULES.createMonthSchedule({month:$("month").value,employee:state.employees.find(e=>e.id===state.selected),terms:state.terms,weeklyRestDays:restDays,existingDays:state.days}).filter(d=>!existing.has(d.work_date)).map(d=>({...d,reason:field($("scheduleForm"),"reason").value.trim()}));if(created.length)await result(db.from("payroll_days").upsert(created,{onConflict:"employee_id,work_date",ignoreDuplicates:true}));$("scheduleDialog").close();await load();notice(`근무표 ${created.length}일 추가 / Đã thêm ${created.length} ngày.`);});});
+  $("scheduleForm").addEventListener("submit",event=>{
+    event.preventDefault();
+    task(async()=>{
+      const {month,employee,net,flexible}=scheduleContext(),form=$("scheduleForm");
+      const restDays=flexible?[]:[...form.querySelectorAll('input[name="rest"]:checked')].map(input=>Number(input.value));
+      if(net&&!flexible&&restDays.length!==1)throw new Error("주 1회 휴무 요일을 선택하세요. / Chọn một ngày nghỉ mỗi tuần.");
+      const existing=new Set(state.days.filter(day=>day.employee_id===state.selected).map(day=>day.work_date));
+      const reason=field(form,"reason").value.trim();
+      const created=DGV_PAYROLL_RULES.createMonthSchedule({month,employee,terms:state.terms,weeklyRestDays:restDays,existingDays:state.days})
+        .filter(day=>!existing.has(day.work_date)).map(day=>({...day,reason}));
+      if(created.length)await result(db.from("payroll_days").upsert(created,{onConflict:"employee_id,work_date",ignoreDuplicates:true}));
+      $("scheduleDialog").close();
+      await load();
+      notice(`근무표 ${created.length}일 추가 / Đã thêm ${created.length} ngày.`);
+    });
+  });
   $("ruleForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const form=$("ruleForm"),values=Object.fromEntries(new FormData(form));values.ot_enabled=field(form,"ot_enabled").checked;for(const name of Object.keys(ruleLabels))values[name]=values[name]===""?null:Number(values[name]);values.default_weekly_rest_days=[0];const errors=DGV_PAYROLL_RULES.validateRule(values);if(errors.length)throw new Error(errors.join("\n"));await result(db.from("payroll_rule_versions").insert(values));$("ruleDialog").close();await load();notice("새 적용일의 급여 규칙을 저장했습니다. / Đã lưu phiên bản quy tắc.");});});
   $("amendForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const form=$("amendForm"),reason=field(form,"reason").value.trim();if(form.dataset.action==="reverse")await result(db.rpc("payroll_reverse_payment",{p_payment_id:form.dataset.target,p_reason:reason,p_request_id:actionRequest}));else await result(db.rpc("payroll_adjust_run",{p_run_id:form.dataset.target,p_amount:amount(field(form,"amount").value),p_reason:reason,p_request_id:actionRequest}));$("amendDialog").close();await load();notice("정정 이력을 저장했습니다. / Đã lưu lịch sử điều chỉnh.");});});
   $("evidenceForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const controls=Array.from($("evidenceForm").querySelectorAll("input,select,button"));controls.forEach(control=>control.disabled=true);try{await submitEvidence();}finally{controls.forEach(control=>control.disabled=false);}});});

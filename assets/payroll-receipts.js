@@ -132,6 +132,7 @@
       detail.issues.push("현재 월 계산값 · 지급 당시 확정액 아님 / Dự tính hiện tại, chưa chốt khi trả");
       if(automatic>0)detail.issues.push("자동 계산 추가급여 "+automatic.toLocaleString("en-US")+" VND · 수기 수당·공제 미확정 / Phần tự tính; phụ cấp, khấu trừ thủ công chưa chốt");
       else detail.issues.push("수기 수당·공제 미확정 / Phụ cấp, khấu trừ thủ công chưa chốt");
+      if(snapshot.unpaidRestDeduction?.amount>0)detail.issues.push("예상 무급휴무 공제 / Khấu trừ nghỉ không lương dự kiến: "+snapshot.unpaidRestDeduction.amount.toLocaleString("en-US")+" VND");
       if((detailNumber(snapshot.unresolved,{integer:true})||0)>0)detail.issues.push("근무·급여조건 확인 필요 / Cần kiểm tra chấm công và điều kiện lương");
     }
     return detail;

@@ -57,7 +57,7 @@ try{
  const ledgerRow=page.locator('#ledgerBody tr').first();
  assert.match(await ledgerRow.getByTestId('ledger-current-employment-minutes').innerText(),/0h 0m/);
  const periodPay=await ledgerRow.getByTestId('ledger-conversion-period-pay').innerText();
- assert.match(periodPay,/구간 기준.*120h 0m/s);
+ assert.match(periodPay,/구간 기준.*124h 48m/s);
  assert.match(periodPay,/추가.*0 VND/s);
  const grossCell=ledgerRow.locator('td').nth(2);
  assert.match(await grossCell.innerText(),/5[.,]900[.,]000.*급여월 합계.*예상/s);

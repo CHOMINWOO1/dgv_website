@@ -338,6 +338,26 @@ contention is outside the isolated PGlite test runtime.
 
 ## Monthly net settlement term versions
 
+For unfinalized full-time monthly payroll from November 2026 onward, each
+employee chooses four rest dates per calendar month. Record the agreed dates
+in the employee calendar as rest or unpaid leave. After each date ends in
+Vietnam, the payroll summary counts it if there is no work or unresolved
+attendance on that date. Public holidays, paid leave and unmarked dates do
+not consume the allowance. The employee's monthly calculation shows the count
+and the dates and amount of any deduction.
+
+The full-month standard is the average regular daily shift (after the scheduled
+break) multiplied by the number of calendar days minus four. Hire, termination
+and calculated full-time conversion periods use their share of that standard.
+Each eligible date after the fourth contributes its scheduled regular minutes
+multiplied by its contractual monthly salary and divided by the full-month
+standard in minutes. The combined deduction is rounded to whole VND and counted
+once alongside any manual deductions. Full-time net overtime still uses the
+30,000 VND hourly rate and monthly half-hour rounding.
+
+The weekday-based scheduling and hourly-rate examples below describe earlier
+payroll periods. Finalized runs display the amounts recorded in their snapshots.
+
 `20261029021538_hana_payroll_monthly_net.sql` adds three versioned term fields.
 `20261029023034_hana_payroll_derived_monthly_rate.sql` removes the separate-rate
 requirement so the current calculation derives it automatically:
