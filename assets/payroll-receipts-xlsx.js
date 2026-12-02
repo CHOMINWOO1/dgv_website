@@ -103,7 +103,8 @@
       if(signatures.length)signedCount++;
       const method=text(source.method);total=add(total,amount);
       if(method==="cash"){cash=add(cash,amount);cashCount++;}else if(method==="bank"){bank=add(bank,amount);bankCount++;}else{other=add(other,amount);otherCount++;}
-      records.push({paymentId,employeeId,paidOn,month,amount,method,signatures,status:"paid",name:text(source.name,true),deviceUserId:text(source.deviceUserId),nationalId:text(source.nationalId),phone:text(source.phone),isAdvance:Boolean(source.isAdvance),payrollStatus:source.payrollStatus,employmentType:source.employmentType,detail:source.detail,issues:Array.isArray(source.issues)?source.issues.map(value=>text(value)):[]});
+      const monthCorrectionNotice=receipts.payrollMonthCorrectionNote(source.originalPayrollMonth,month);
+      records.push({paymentId,employeeId,paidOn,month,amount,method,signatures,monthCorrectionNotice,status:"paid",name:text(source.name,true),deviceUserId:text(source.deviceUserId),nationalId:text(source.nationalId),phone:text(source.phone),isAdvance:Boolean(source.isAdvance),payrollStatus:source.payrollStatus,employmentType:source.employmentType,detail:source.detail,issues:Array.isArray(source.issues)?source.issues.map(value=>text(value)):[]});
     }
 
     const groups=receipts.buildReportGroups({format:FORMAT,version:1,fromDate:from,toDate:to,employeeId:model.employeeId,rows:records,totals:{}});
@@ -140,8 +141,11 @@
         const textWidths=[4,27,17,12,13,14,11,11,15,15];
         const bodyHeight=Math.max(38,...values.map((value,column)=>typeof value==="string"?Math.ceil((lineCount(value,textWidths[column])*11+6-(column<9?14:0))/count):0));
         for(let part=0;part<count;part++){
-          const signature=record.signatures[part],signatureText=signature?`${signature.name}\n${signature.time}`:"서명 미등록 / Chưa ký";
-          const height=Math.max(bodyHeight,signature?Math.ceil(23+lineCount(signatureText,25)*10+4-(part===count-1?14:0)):38);
+          const signature=record.signatures[part],notice=part===0?record.monthCorrectionNotice:"";
+          const receiver=signature?`${signature.name}\n${signature.time}`:"서명 미등록 / Chưa ký";
+          const signatureText=notice?`${receiver}\n${notice}`:receiver;
+          const proofHeight=signature?Math.ceil(23+lineCount(signatureText,25)*10+4-(part===count-1?14:0)):notice?lineCount(signatureText,25)*10+4:38;
+          const height=Math.max(bodyHeight,proofHeight);
           if(height>409)throw new Error("직원·서명 정보가 너무 깁니다. 내용을 확인하세요. / Thông tin nhân viên hoặc chữ ký quá dài.");
           const styled=Array.from({length:11},(_,column)=>cell(part===0?values[column]??"":"",column===4&&typeof values[column]==="number"?"receiptRate"+suffix:[5,6,7,8].includes(column)&&typeof values[column]==="number"?"receiptInteger"+suffix:[0,2,3,4,5,6,7,9].includes(column)?"receiptCenter"+suffix:"receiptText"+suffix));
           styled[10]=cell(signatureText,"receiptSignature"+suffix);

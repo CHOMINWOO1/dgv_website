@@ -108,6 +108,17 @@ async function test(){
   for(const match of drawing.matchAll(/<xdr:col>(\d+)<\/xdr:col>/g))assert.equal(Number(match[1]),10,'signatures anchor only to K signature column');
   const media=[...files].filter(([name])=>name.startsWith('xl/media/'));assert.equal(media.length,3);
   for(const bytes of images)assert.equal(media.filter(([,actual])=>actual.equals(bytes)).length,1,'exact per-payment PNG bytes survive the workbook');
+  const correctedInput={...input,payments:input.payments.map(payment=>payment.id==='a-second'?{...payment,original_payroll_month:'2026-11-01'}:payment)};
+  const correctedWorkbook=builder.buildWorkbook(receipts.buildModel(correctedInput),options);
+  const correctedFiles=readXlsx(context.DGV_XLSX.buildWorkbookBytes(correctedWorkbook));
+  const correctedValues=cells(xml(correctedFiles,'xl/worksheets/sheet1.xml'));
+  const correctionRef='K'+monthlyRow,ordinaryProof=values.find(cell=>cell.reference===correctionRef);
+  const correctedProof=correctedValues.find(cell=>cell.reference===correctionRef);
+  assert.equal(correctedProof.value,ordinaryProof.value+'\n정정 전 급여월 / Kỳ lương trước khi sửa 2026-11');
+  assert.deepEqual(correctedValues.filter(cell=>cell.reference!==correctionRef),values.filter(cell=>cell.reference!==correctionRef),'only the first proof cell for the corrected payment changes');
+  assert.ok(correctedWorkbook.sheets[0].rowHeights[Number(monthlyRow)-1]>workbook.sheets[0].rowHeights[Number(monthlyRow)-1],'the existing signature row grows to fit the notice');
+  assert.equal(xml(correctedFiles,'xl/drawings/drawing1.xml'),drawing,'all signature anchors are unchanged');
+  for(const [name,bytes] of media)assert.ok(correctedFiles.get(name).equals(bytes),'each original signature image is unchanged');
   for(const [name,bytes] of files)if(name.endsWith('.rels'))assert.doesNotMatch(bytes.toString(),/TargetMode="External"|https:\/\/unsafe/,'no external references');
   assert.match(sheet,/<mergeCell ref="I\d+:I\d+"/,'multiple signatures merge money cells without duplicating their value');
   for(const [,left,top,right,bottom] of sheet.matchAll(/<mergeCell ref="([A-K])(\d+):([A-K])(\d+)"/g)){
