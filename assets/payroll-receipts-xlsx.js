@@ -62,7 +62,7 @@
     if(typeof value!=="number"||!Number.isFinite(value)||value<0)throw new Error("근무시간을 확인하세요. / Kiểm tra giờ làm.");
     const remainder=Number((value%60).toFixed(2));return `${Math.floor(value/60)}시간 ${remainder}분\n${Math.floor(value/60)} giờ ${remainder} phút`;
   }
-  const sourceLabel=source=>source==="finalized"?"확정 / Đã chốt":source==="calculated"?"계산† / Tạm tính†":"자료 없음 / Chưa có dữ liệu";
+  const sourceLabel=source=>source==="finalized"?"산정 자료 / Bản tính đã lưu":source==="calculated"?"계산† / Tạm tính†":"자료 없음 / Chưa có dữ liệu";
   const commonDetailNotes=new Set([
     "현재 월 계산값 · 지급 당시 확정액 아님 / Dự tính hiện tại, chưa chốt khi trả",
     "수기 수당·공제 미확정 / Phụ cấp, khấu trừ thủ công chưa chốt"

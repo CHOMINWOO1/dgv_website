@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { seedHistoricalPayrollRun, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -202,10 +202,7 @@ try {
   await openPayrollView(page, "ledger");
 
   // Finalization freezes pay; newer raw attendance is displayed separately.
-  await page.locator("#finalize").click();
-  await page.locator('#confirmForm input[type="checkbox"]').check();
-  await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const frozen = await page.evaluate(id => structuredClone(__payrollTest.db.payroll_runs.find(run => run.employee_id === id)), parttime);
   assert.equal(frozen.total, 220000);
   assert.equal(frozen.snapshot.settlementMode, "hourly_actual");
@@ -225,7 +222,7 @@ try {
   assert.match(await page.locator('[data-testid="hourly-earned-amount"]').innerText(), /220[.,]000/);
   await openPayrollView(page, "attendance");
   assert.match(await page.locator('[data-testid="auto-attendance-minutes"]').innerText(), /6h 30m/, "current attendance is visible independently from saved wages");
-  assert.match(await page.locator("#autoAttendanceSummary").innerText(), /확정 급여.*유지/);
+  assert.match(await page.locator("#autoAttendanceSummary").innerText(), /급여 산정 당시 근무시간은 급여대장에서 확인/);
 
   // Old finalized statutory snapshots also retain their historical meaning,
   // even though the employee's current calculation now uses actual hourly pay.

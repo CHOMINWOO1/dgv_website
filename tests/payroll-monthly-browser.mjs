@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { seedHistoricalPayrollRun, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -80,8 +80,7 @@ try{
   await openPayrollView(page,"ledger");
   await page.locator("#allowances").fill("100");await page.locator("#deductions").fill("50");await page.locator("#adjustmentNote").fill("Synthetic additional approved amounts");
   await page.locator("#saveReview").click();await idle();assert.match(await page.locator("#draftTotal").innerText(),/7[.,]017[.,]550/);
-  await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const run=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);assert.equal(run.base_amount,7000000);assert.equal(run.allowances,17600);assert.equal(run.deductions,50);assert.equal(run.total,7017550);assert.equal(run.snapshot.monthlyExtraAmount,17500);assert.equal(run.snapshot.statutoryAmount,0);
   assert.equal(run.snapshot.payRounding == null,true,"September finalization retains exact VND");
   await page.evaluate(id=>{const term=__payrollTest.db.payroll_terms.find(t=>t.employee_id===id&&t.monthly_settlement==="monthly_net");term.rate=9000000;__payrollTest.db.payroll_revision[0].version++;},employee);await refresh();
@@ -150,8 +149,7 @@ try{
     __payrollTest.db.payroll_revision[0].version++;
   },employee);await refresh();await openPayrollView(page,"ledger");row=await summary();
   assert.equal(row.monthlyActualMinutes,6241);assert.equal(row.monthlyExtraMinutes,1);assert.equal(row.monthlyExtraAmount,583);assert.equal(row.baseAmount,3640000);assert.equal(await page.locator("#finalize").isDisabled(),false,"a complete first hire month finalizes with automatic proration");
-  await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const hireRun=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);assert.equal(hireRun.total,3640583);assert.equal(hireRun.snapshot.monthlyProration.baseAmount,3640000);assert.equal(hireRun.snapshot.monthlyExtraBasisAmount,7000000);assert.equal(hireRun.snapshot.monthlyExtraBasisMinutes,12000);assert.equal(hireRun.snapshot.monthlyExpectedPayDate,"2026-10-05");
   // The fifth is the due day, with overdue treatment starting on the sixth.
   async function setToday(iso){await page.evaluate(value=>{const RealDate=window.__payrollRealDate||Date;window.__payrollRealDate=RealDate;const fixed=new RealDate(value).getTime();window.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return fixed;}};},iso);await refresh();}
@@ -175,8 +173,7 @@ try{
   await page.locator("#reviewedBase").fill("7500000");await page.locator("#reviewedBaseReason").fill("Synthetic review of midmonth salary change");
   assert.match(await page.locator('[data-testid="month-hourly-rate"]').innerText(),/37[.,]500/);assert.match(await page.locator('[data-testid="month-extra-amount"]').innerText(),/18[.,]750/);
   await page.locator("#saveReview").click();await idle();assert.equal(await page.locator("#reviewedBase").inputValue(),"7500000");assert.match(await page.locator("#draftTotal").innerText(),/7[.,]518[.,]750/);
-  await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const reviewedRun=await page.evaluate(()=>__payrollTest.db.payroll_runs[0]);
   assert.equal(reviewedRun.base_amount,7500000);assert.equal(reviewedRun.allowances,18750);assert.equal(reviewedRun.total,7518750);assert.equal(reviewedRun.snapshot.monthlyExtraHourlyRate,37500);assert.equal(reviewedRun.snapshot.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.reviewedAmounts.monthlyExtraAmount,18750);assert.equal(reviewedRun.snapshot.wageBreakdown.reduce((sum,item)=>sum+item.amount,0),7518750);
 
@@ -272,10 +269,7 @@ try{
   assert.equal(await page.locator("#deductions").inputValue(),"2500","restoring a review restores only the manual input");
   assert.match(await page.locator("#draftTotal").innerText(),/6[.,]470[.,]000/);
   assert.match(await page.getByTestId("pay-rounding-amount").innerText(),/[-−]\s*4[.,]038/);
-  await page.locator("#finalize").click();
-  await page.locator('#confirmForm input[type="checkbox"]').check();
-  await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const leaveRun=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_runs.find(run=>run.month==="2026-11-01")));
   assert.equal(leaveRun.base_amount,7000000);
   assert.equal(leaveRun.allowances,15000);
@@ -322,9 +316,8 @@ try{
   assert.match(await page.locator("#draftTotal").innerText(),/50[.,]000/);
   await page.locator("#finalize").click();
   assert.match(await page.locator("#confirmText").innerText(),/50[.,]000/);
-  await page.locator('#confirmForm input[type="checkbox"]').check();
-  await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await page.locator('#confirmForm [data-close]').click();
+  await seedHistoricalPayrollRun(page);
   const hourlyRun=await page.evaluate(id=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===id),partTimer);
   assert.equal(hourlyRun.base_amount,45000);
   assert.equal(hourlyRun.allowances,5000,"a positive rounding difference is stored on the allowances side");

@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { seedHistoricalPayrollRun, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -100,8 +100,7 @@ try{
   if(process.env.PAYROLL_SCREENSHOTS){await page.evaluate(()=>{const label=document.createElement("p");label.className="notice";label.textContent="예시 · 파트타임 금액만 수시 지급 / DEMO";document.getElementById("paymentArea").prepend(label);});await page.locator("#paymentArea").screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,"payroll-adhoc-parttime.png")});}
 
   // Finalization credits the existing advance rows without rebinding or copying.
-  await page.locator("#employeeFilter").selectOption(employee);await openPayrollView(page,"ledger");await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await page.locator("#employeeFilter").selectOption(employee);await openPayrollView(page,"ledger");await seedHistoricalPayrollRun(page);
   const run=await page.evaluate(id=>structuredClone(__payrollTest.db.payroll_runs.find(r=>r.employee_id===id)),employee);assert.equal(run.total,7000000);
   await moneySummary(150000,6850000);assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_payments.find(p=>p.id===id).run_id,first.id),null);
   await comparison("2026-09",1,7000000,150000,6850000);
@@ -133,8 +132,7 @@ try{
     __payrollTest.db.payroll_revision[0].version++;
   },excessEmployee);await refresh();await page.locator("#employeeFilter").selectOption(excessEmployee);
   await openPayment(300000,"2026-09-15","DEMO · Previously agreed advance");await submit("paymentForm");await closeSignature();
-  await openPayrollView(page,"ledger");await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  assert.equal(await page.locator("#paymentDialog").isVisible(),false,"overpaid finalization does not open another payment");
+  await openPayrollView(page,"ledger");await seedHistoricalPayrollRun(page);
   await openPayrollView(page,"payments");
   assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_runs.find(r=>r.employee_id===id).total,excessEmployee),240000);
   assert.match(await page.locator('[data-testid="payment-paid"]').innerText(),/300[.,]000/);assert.match(await page.locator('[data-testid="payment-remaining"]').innerText(),/60[.,]000/);

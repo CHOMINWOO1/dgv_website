@@ -2,10 +2,10 @@
   "use strict";
   const app=window.DGV_PAYROLL_APP,{state,$,esc,money,hours}=app;
   const views={
-    ledger:{title:"급여대장",eyebrow:"PAYROLL",description:"월별 급여와 실제 지급액을 한눈에 확인하세요. / Xem lương tháng và số tiền đã trả."},
+    ledger:{title:"급여대장",eyebrow:"PAYROLL",description:"월별 급여, 실제 지급액과 정산 상태를 확인하세요. / Xem lương tháng, số tiền đã trả và trạng thái quyết toán."},
     employees:{title:"직원관리",eyebrow:"EMPLOYEES",description:"직원 등록부터 월급·근무조건 변경까지 한 곳에서 관리하세요. / Quản lý nhân viên và điều kiện lương."},
     attendance:{title:"출퇴근 기록",eyebrow:"ATTENDANCE",description:"모든 직원의 근무일과 시간을 확인하세요. 출퇴근은 자동으로 합산됩니다. / Chấm công được cộng tự động."},
-    payments:{title:"지급·서명·출력",eyebrow:"PAYMENTS",description:"지급한 금액을 기록하고 서명을 받으세요. 기간별 내역도 함께 출력할 수 있습니다. / Ghi thanh toán, ký nhận và in theo kỳ."},
+    payments:{title:"지급·서명·출력",eyebrow:"PAYMENTS",description:"실제 지급을 기록하고 수령 서명과 지급 내역을 확인하세요. / Ghi khoản đã trả, xem chữ ký nhận và lịch sử thanh toán."},
     services:{title:"외주·수리비",eyebrow:"SERVICE PAYMENTS",description:"전기·배관 등 외주 작업의 실제 지급액과 수령 서명을 기록합니다. / Ghi chi phí sửa chữa, dịch vụ và chữ ký nhận tiền."}
   };
   const aliases={ledgerTitle:"ledger",employeeDetail:"ledger",importTitle:"attendance",rangePanel:"payments",taxCenter:"payments",comparisonPanel:"ledger",rulesPanel:"employees",archivePanel:"employees"};
@@ -235,7 +235,8 @@
       if(["attendance","pay","history","ledger"].includes(action)){
       if(action==="ledger"&&$("employeeFilter").value!==state.selected){$("employeeFilter").value=state.selected;app.renderLedger();}
         popupView=action==="ledger"?"ledger":action==="attendance"?"attendance":"payments";syncDetail();
-        $("staffDetailDialogTitle").textContent=state.employees.find(e=>e.id===state.selected).name+" · "+(popupView==="ledger"?"급여대장 / Bảng lương":popupView==="attendance"?"근무 보기 / Chấm công":"지급·서명 / Trả & ký");staffDialog.showModal();
+        const title=action==="history"?"지급 이력 / Lịch sử trả":popupView==="ledger"?"급여대장 / Bảng lương":popupView==="attendance"?"근무 보기 / Chấm công":"지급·서명 / Trả & ký";
+        $("staffDetailDialogTitle").textContent=state.employees.find(e=>e.id===state.selected).name+" · "+title;staffDialog.showModal();
       }else if(action==="info")$("editEmployee").click();
       else if(action==="salary")$("addTerms").click();
       else if(action==="convert")void window.DGV_PAYROLL_CONVERSIONS.open(state.selected);

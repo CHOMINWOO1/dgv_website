@@ -38,14 +38,16 @@ begin
     raise exception using errcode='ZX013',message='ROLLBACK_LEGACY_ADVANCE_RESTORE';
   exception when sqlstate 'ZX013' then null;end;
   begin
-    insert into public.payroll_employees(device_user_id,name) values('NEW-ADV-BACKUP-'||gen_random_uuid(),'Advance archive fixture') returning id into emp;
+    -- Part-time staff can carry an open advance while restoring another month's balances.
+    insert into public.payroll_employees(device_user_id,name,employment_type)
+      values('NEW-ADV-BACKUP-'||gen_random_uuid(),'Advance archive fixture','part_time') returning id into emp;
     advance:=public.payroll_pay_advance(emp,'2090-01-01',500,'2090-01-15','cash','','',gen_random_uuid());
     open_advance:=public.payroll_pay_advance(emp,'2090-02-01',100,'2090-01-25','bank','','',gen_random_uuid());
     path:=advance::text||'/'||gen_random_uuid()::text||'.png';
     insert into storage.objects(bucket_id,name,metadata) values('payroll-evidence',path,'{"size":64,"mimetype":"image/png"}');
     insert into public.payroll_attachments(payment_id,storage_path,filename,mime_type,byte_size,evidence_type,signed_name,acknowledged_at)
       values(advance,path,'signed-advance.png','image/png',64,'signature','Archive recipient',now());
-    insert into public.payroll_terms(employee_id,effective_from,pay_type,rate,monthly_settlement) values(emp,'2090-01-01','monthly',300,'statutory');
+    insert into public.payroll_terms(employee_id,effective_from,pay_type,rate) values(emp,'2090-01-01','hourly',300);
     select version into revision from public.payroll_revision where id=1;
     run:=public.payroll_finalize(emp,'2090-01-01',300,0,0,'{"unresolved":0}',revision);
     payload:=public.payroll_backup();
@@ -64,3 +66,4 @@ begin
   perform pg_temp.advance_backup_assert((public.payroll_restore(payload)->>'replayed')::boolean,'same advance archive restore is idempotent');
 end;$$;
 rollback;
+

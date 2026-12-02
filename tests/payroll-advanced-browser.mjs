@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { seedHistoricalPayrollRun, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -77,8 +77,7 @@ try{
   await page.locator("#adjustmentNote").fill("Changed review justification at same source revision");await page.locator("#saveReview").click();await idle();
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_reviews.length),2,"changed review content keeps a new audit record");
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_revision[0].version),reviewedRevision,"reviews alone do not advance data revision");
-  await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   const originalRun=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_runs[0]));assert.equal(originalRun.total,240000);
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_reviews.length),2,"finalize reuses the identical review without suppressing changed reviews");
   await openPayrollView(page,"employees");
@@ -225,8 +224,7 @@ try{
       await page.locator("#saveReview").click();await idle();
       assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_reviews.filter(r=>r.employee_id===id).length,employeeId),2,"exact monetary review retry does not duplicate");
     }
-    await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-    await closePayrollPaymentDialog(page);
+    await seedHistoricalPayrollRun(page);
     const run=await page.evaluate(id=>__payrollTest.db.payroll_runs.find(r=>r.employee_id===id),employeeId);
     assert.equal(run.allowances,finalAllowance);assert.equal(run.total,240000+finalAllowance);
     assert.equal(run.snapshot.reviewedAmounts.allowances,finalAllowance);assert.equal(run.snapshot.reviewedAmounts.total,run.total);

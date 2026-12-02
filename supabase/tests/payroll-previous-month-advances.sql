@@ -29,6 +29,7 @@ declare
   paid_balance uuid;
   next_advance uuid;
   revision bigint;
+  receipt_path text;
 begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', gen_random_uuid(),
     'app_metadata', jsonb_build_object('role', 'admin'))::text, true);
@@ -65,6 +66,14 @@ begin
   prior_run := public.payroll_finalize(monthly, prior_month, 100000, 0, 0, '{"unresolved":0}', revision);
   perform pg_temp.expect_advance_blocked(monthly, next_month);
   paid_balance := public.payroll_pay(prior_run, 80000, next_month + 4, 'cash', '', '', gen_random_uuid());
+  perform pg_temp.expect_advance_blocked(monthly, next_month);
+  receipt_path := paid_balance::text || '/' || gen_random_uuid()::text || '.png';
+  insert into storage.objects(bucket_id,name,owner_id,metadata)
+    values('payroll-evidence',receipt_path,auth.uid()::text,'{"size":128,"mimetype":"image/png"}');
+  insert into public.payroll_attachments(payment_id,storage_path,filename,mime_type,byte_size,evidence_type,signed_name,acknowledged_at)
+    values(paid_balance,receipt_path,'signature.png','image/png',128,'signature','Synthetic signer',now());
+  set constraints public.payroll_require_signed_finalization immediate;
+  set constraints public.payroll_require_signed_finalization deferred;
   next_advance := public.payroll_pay_advance(monthly, next_month, 10000, next_month + 4, 'cash', '', '', request);
   perform public.payroll_adjust_run(prior_run, 10000, 'fixture adjustment', gen_random_uuid());
   perform pg_temp.expect_advance_blocked(monthly, next_month);

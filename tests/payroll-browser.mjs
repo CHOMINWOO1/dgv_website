@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { seedHistoricalPayrollRun, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -129,11 +129,7 @@ try {
 
   // Approve one employee then record separate cash and bank payments.
   await page.locator("#employeeFilter").selectOption(employeeA);
-  await page.locator("#finalize").click();
-  await page.locator('#confirmForm input[type="checkbox"]').check();
-  await page.locator('#confirmForm button[type="submit"]').click();
-  await page.locator("#confirmDialog").waitFor({state:"hidden"});
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   await openPayrollView(page,"payments");
   await page.locator("#addPayment").waitFor();
   for(const [amount,method] of [[100000,"cash"],[150000,"bank"]]) {
@@ -198,11 +194,7 @@ try {
   assert.equal(await page.locator("#confirmDialog").isVisible(),false,"missing calculation reason blocks confirmation");
   assert.equal(await page.evaluate(()=>__payrollTest.rpcs.filter(call=>call.name==="payroll_finalize").length),priorFinalizations);
   await page.locator("#reviewedBaseReason").fill("계약에 따른 월중 변경 금액 검토 / Đã kiểm tra thay đổi giữa tháng");
-  await page.locator("#finalize").click();
-  await page.locator('#confirmForm input[type="checkbox"]').check();
-  await page.locator('#confirmForm button[type="submit"]').click();
-  await page.locator("#confirmDialog").waitFor({state:"hidden"});
-  await closePayrollPaymentDialog(page);
+  await seedHistoricalPayrollRun(page);
   await page.waitForFunction(()=>!document.getElementById("workspace").disabled);
   const reviewed=await page.evaluate(employeeB=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===employeeB),employeeB);
   assert.equal(reviewed.base_amount,7500000);

@@ -17,6 +17,7 @@ try {
     create role authenticated nologin;
     create role service_role nologin bypassrls;
     create schema auth;
+    create table auth.users(id uuid primary key);
     grant usage on schema public, auth to anon, authenticated, service_role;
     create function auth.jwt() returns jsonb language sql stable as $$
       select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
@@ -30,10 +31,18 @@ try {
     $$;
     create schema storage;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
-    create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
+    create table storage.objects(
+      id uuid primary key default gen_random_uuid(),
+      bucket_id text,
+      name text,
+      metadata jsonb,
+      owner_id text,
+      archived_at timestamptz,
+      is_delete_marker boolean not null default false
+    );
     alter table storage.objects enable row level security;
     grant usage on schema storage to authenticated;
-    grant select,insert on storage.objects to authenticated;
+    grant select,insert,delete on storage.objects to authenticated;
     -- Vault is stubbed only to test the app's access checks and immutable version
     -- references. This harness does not verify Supabase Vault's encryption.
     create schema vault;

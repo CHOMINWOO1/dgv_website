@@ -152,7 +152,7 @@ async function test(){
   for(const column of 'CDEFGH')assert.equal(groupedValues.find(cell=>cell.reference===column+splitRow).value,null,'a second payment cannot repeat monthly work/wage data');
   assert.equal(groupedValues.filter(cell=>/^F\d+$/.test(cell.reference)&&cell.value===220000).length,1,'monthly base wages appear once despite multiple actual payouts');
   const finalRow=payouts.find(cell=>cell.value===220000).reference.slice(1);
-  assert.match(groupedValues.find(cell=>cell.reference==='B'+finalRow).value,/2026-09 · 확정/,'previous salary-month identity remains distinct from October paid date');
+  assert.match(groupedValues.find(cell=>cell.reference==='B'+finalRow).value,/2026-09 · 산정 자료/,'previous salary-month identity remains distinct from October paid date');
   assert.equal(groupedValues.find(cell=>cell.reference==='C'+finalRow).value,'09/27, 09/28\n2일 / ngày','consecutive dates are individually listed instead of collapsed into a range');
   for(const [column,amount] of [['F',6500000],['G',500000],['H',100000]])assert.equal(groupedValues.find(cell=>cell.reference===column+finalRow).value,amount,'finalized saved wage components remain actual saved values');
   assert.match(groupedText,/별도 조정액.*-12,000 VND/);assert.match(groupedText,/지급 5건 · 직원 3명/);

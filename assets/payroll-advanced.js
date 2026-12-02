@@ -19,7 +19,7 @@
   const actions='<div class="actions"><button type="button" data-close>취소 / Hủy</button><button type="submit">저장 / Lưu</button></div>';
   $("workspaceAlerts").insertAdjacentHTML("afterbegin",'<div id="payrollAlerts" role="status" aria-live="polite"></div>');
   $("workspace").insertAdjacentHTML("beforeend",`
-    <section class="panel" id="rangePanel"><h2>기간별 근무·지급 조회 / Tra cứu theo ngày</h2><p class="muted">선택기간의 근무와 실제 지급일 기준 조회입니다. 월별 확정급여는 변경되지 않습니다. / Tra cứu chấm công và ngày thực trả; không thay đổi lương tháng.</p><div class="toolbar range-toolbar"><label>시작일 / Từ ngày<input id="rangeFrom" type="date" /></label><label>종료일 / Đến ngày<input id="rangeTo" type="date" /></label><label>직원 / Nhân viên<select id="rangeEmployee"><option value="">전체 / Tất cả</option></select></label><button id="rangeSearch">조회 / Xem</button><button id="rangeExport" class="quiet" disabled>Excel</button></div><div id="rangeReceipts" aria-live="polite"></div><div class="actions"><button id="rangeReceiptPrint" class="quiet" disabled>서명 포함 인쇄 · PDF / In kèm chữ ký</button><button id="rangeReceiptExcel" class="quiet" disabled>서명 포함 Excel / Excel kèm chữ ký</button></div><div id="rangeResult"></div></section>
+    <section class="panel" id="rangePanel"><h2>기간별 근무·지급 조회 / Tra cứu theo ngày</h2><p class="muted">선택기간의 근무와 실제 지급일을 기준으로 조회합니다. / Tra cứu theo ngày làm việc và ngày thực trả trong kỳ đã chọn.</p><div class="toolbar range-toolbar"><label>시작일 / Từ ngày<input id="rangeFrom" type="date" /></label><label>종료일 / Đến ngày<input id="rangeTo" type="date" /></label><label>직원 / Nhân viên<select id="rangeEmployee"><option value="">전체 / Tất cả</option></select></label><button id="rangeSearch">조회 / Xem</button><button id="rangeExport" class="quiet" disabled>Excel</button></div><div id="rangeReceipts" aria-live="polite"></div><div class="actions"><button id="rangeReceiptPrint" class="quiet" disabled>서명 포함 인쇄 · PDF / In kèm chữ ký</button><button id="rangeReceiptExcel" class="quiet" disabled>서명 포함 Excel / Excel kèm chữ ký</button></div><div id="rangeResult"></div></section>
     <section class="panel" id="taxCenter"><div class="section-head"><div><h2>세무자료 / Hồ sơ kế toán &amp; thuế</h2><p class="muted">베트남어 항목명·한국어 설명 / Tiếng Việt kèm tiếng Hàn · 세무 검토 후 제출 / Kế toán kiểm tra trước khi nộp</p></div></div><div class="toolbar"><label>자료 선택 / Chọn báo cáo<select id="exportKind"><option value="ledger">① 월별 급여대장 / Bảng lương</option><option value="attendance">② 직원별 출퇴근 / Chấm công</option><option value="parttime">③ 파트타임 지급 / Bán thời gian</option><option value="cash">④ 현금 지급 / Tiền mặt</option><option value="bank">⑤ 이체 지급 / Chuyển khoản</option><option value="outstanding">⑥ 미지급 현황 / Chưa trả</option><option value="tax">⑦ 세무대리인 제출용 / Hồ sơ kế toán</option></select></label><button id="previewTax">자료 확인 / Kiểm tra</button></div><div id="taxPreview" hidden></div></section>
     <section class="panel" id="comparisonPanel"><h2>월별 급여 비교 / So sánh lương tháng</h2><div id="comparisonResult"></div></section>
     <section class="panel" id="rulesPanel"><div class="section-head"><h2>급여 계산 설정 / Quy tắc tính lương</h2><button id="newRule" class="quiet">새 적용일 설정 / Thêm phiên bản</button></div><p class="muted">법정 수당은 승인된 실제 근무구간만 계산합니다. 계약·근무표를 확인하고 활성화하세요. 지각시간은 벌금성 공제로 전환하지 않습니다.<br />Chỉ tính phụ cấp cho giờ đã duyệt. Kiểm tra hợp đồng và lịch làm trước khi bật. Không phạt lương do đi muộn.</p><div id="ruleHistory"></div></section>
@@ -159,7 +159,7 @@
       return {total:runs.reduce((n,r)=>n+Number(r.total),0)+(state.adjustments||[]).filter(a=>ids.has(a.run_id)).reduce((n,a)=>n+Number(a.amount),0),paid,count:runs.length};
     };
     const prior=totals(previousMonth),current=totals(month);
-    $("comparisonResult").innerHTML=`<div class="table-scroll"><table><thead><tr><th>급여 대상월 / Tháng lương</th><th>확정 직원 / Nhân viên</th><th>정정 포함 급여 / Lương</th><th>실제 지급 / Đã trả</th><th>미지급 / Còn lại</th></tr></thead><tbody>${[[previousMonth,prior],[month,current]].map(([m,t])=>`<tr><td>${m}</td><td>${t.count}</td><td>${money(t.total)}</td><td>${money(t.paid)}</td><td>${money(t.total-t.paid)}</td></tr>`).join("")}</tbody></table></div><p class="muted">전월 대비 확정급여 / Chênh lệch: ${money(current.total-prior.total)} VND. 미확정 직원은 포함하지 않습니다. / Không gồm lương chưa chốt.</p>`;
+    $("comparisonResult").innerHTML=`<div class="table-scroll"><table><thead><tr><th>급여 대상월 / Tháng lương</th><th>산정 직원 / Nhân viên đã tính lương</th><th>산정 급여 합계 / Tổng lương đã tính</th><th>산정 급여의 실제 지급 / Đã trả cho lương đã tính</th><th>산정 급여 잔액 / Số dư lương đã tính</th></tr></thead><tbody>${[[previousMonth,prior],[month,current]].map(([m,t])=>`<tr><td>${m}</td><td>${t.count}</td><td>${money(t.total)}</td><td>${money(t.paid)}</td><td>${money(t.total-t.paid)}</td></tr>`).join("")}</tbody></table></div><p class="muted">전월 대비 산정 급여 / Chênh lệch lương đã tính ${money(current.total-prior.total)} VND</p>`;
     clearTaxPreview();
     if(!state.rules?.length)$("ruleHistory").innerHTML='<p class="muted">월 합산 방식은 직원의 급여·근무조건을 등록하면 계산됩니다. / Nhập điều kiện nhân viên để tính bù trừ tháng.</p>';
   }
@@ -255,11 +255,12 @@
     if(shown.wageBreakdown?.length)$("reviewArea").insertAdjacentHTML("afterbegin",`<details open><summary>급여 계산 내역 / Chi tiết tính lương</summary><div class="table-scroll"><table class="wage-breakdown"><thead><tr><th>항목 / Khoản</th><th>근무 / Giờ</th><th>금액 / VND</th></tr></thead><tbody>${shown.wageBreakdown.map(item=>`<tr><td>${esc(item.date||"")} ${esc(item.label||item.code)}</td><td>${hours(item.minutes)}</td><td>${money(item.amount)}</td></tr>`).join("")}</tbody></table></div></details>`);
     if(shown.warnings?.length)$("reviewArea").insertAdjacentHTML("afterbegin",`<ul class="notice warning">${shown.warnings.map(warning=>`<li>${esc(warning)}</li>`).join("")}</ul>`);
     const settlementTotal = run ? app.totalFor(run) : app.estimatedPay(row);
+    const settlement = run ? app.runSettlement(run) : null;
     if (run) $("reviewArea").insertAdjacentHTML("beforeend", '<div id="settlementAmounts"></div>');
     else $("finalize").insertAdjacentHTML("beforebegin", '<div id="settlementAmounts"></div>');
-    renderSettlementAmounts(row, run, settlementTotal);
-    renderPaymentDetail(row,run);
-    renderPayRounding(run?run.snapshot?.payRounding:app.estimatedPayRounding(row),!!run);
+    renderSettlementAmounts(row,run,settlementTotal,settlement);
+    renderPaymentDetail(row,run,settlementTotal,settlement);
+    renderPayRounding(run?run.snapshot?.payRounding:app.estimatedPayRounding(row),settlement?.settled);
     if(!run){
       $("reviewArea").insertAdjacentHTML("beforeend",'<button id="saveReview" class="quiet">검토내용 저장 / Lưu duyệt</button>');
       $("saveReview").disabled=!!row.attendanceUnresolved;
@@ -277,59 +278,71 @@
         try{const values=app.draft();$("draftTotal").textContent=money(values.total)+" VND";renderMonthlyDraft(values);}catch{ /* Incomplete drafts remain blocked by normal validation. */ }
       }
     }else{
-      $("reviewArea").insertAdjacentHTML("beforeend",'<button id="adjustRun" class="quiet">확정급여 정정 / Điều chỉnh lương</button>');
+      $("reviewArea").insertAdjacentHTML("beforeend",'<button id="adjustRun" class="quiet">급여 금액 정정 / Điều chỉnh lương</button>');
       const changes=(state.adjustments||[]).filter(a=>a.run_id===run.id);
       if(changes.length)$("reviewArea").insertAdjacentHTML("beforeend",changes.map(a=>`<p class="muted">정정 / Điều chỉnh ${money(a.amount)} VND · ${esc(a.reason)}</p>`).join(""));
       const normalized=days=>(days||[]).map(d=>[d.date,d.checkIn,d.checkOut,d.minutes]);
-      if(JSON.stringify(normalized(run.snapshot?.daily))!==JSON.stringify(normalized(row.daily)))$("reviewArea").insertAdjacentHTML("beforeend",'<p class="notice warning">확정 이후 근무자료가 변경되었습니다. 확정 금액은 유지되며 필요한 차액은 정정으로 기록하세요. / Chấm công đã đổi; ghi điều chỉnh nếu cần.</p>');
+      if(JSON.stringify(normalized(run.snapshot?.daily))!==JSON.stringify(normalized(row.daily)))$("reviewArea").insertAdjacentHTML("beforeend",'<p class="notice warning">급여 산정 이후 근무자료가 변경되었습니다. 필요한 차액은 정정으로 기록하세요. / Chấm công đã đổi sau khi tính lương; ghi điều chỉnh nếu cần.</p>');
 
 
     }
     renderRawAttendance(row);
-    renderAutoAttendance(row,run);
+    renderAutoAttendance(row,run,settlement);
   }
-  function renderSettlementAmounts(row, run, total) {
+  function paymentStatusHtml(settlement,paid,balance,area) {
+    const label=settlement?.label || (paid>0 && balance>0 ? "일부 지급 · 미확정 / Trả một phần, chưa chốt"
+      :paid>0?"지급 기록 · 미확정 / Đã ghi khoản trả, chưa chốt":"미확정 / Chưa chốt");
+    return `<p class="badge ${settlement?.settled?"":"neutral"}" data-testid="${area}-status">${esc(label)}</p>`;
+  }
+  function renderSettlementAmounts(row, run, total, settlement=null) {
     const mount = $("settlementAmounts");
     if (!mount || !row) return;
     const month = run?.month || $("month").value;
-    const paid = app.paidForEmployee(row.employee_id, month);
+    const paid = settlement?.paid ?? app.paidForEmployee(row.employee_id, month);
     const reversals = new Set((state.reversals || []).map(entry => entry.payment_id));
     const advances = run ? app.paymentsFor(row.employee_id, month)
       .filter(payment => !payment.run_id && !reversals.has(payment.id))
       .reduce((sum, payment) => sum + Number(payment.amount), 0) : paid;
-    const balance = total == null ? null : total - paid;
+    const balance = settlement?.balance ?? (total == null ? null : total - paid);
     const figure = (label, value, field) => `<div><small>${label}</small><strong data-testid="settlement-${field}">${value == null ? "미산정 / Chưa tính" : money(value) + " VND"}</strong></div>`;
     const figures = [figure("선지급액 / Đã tạm ứng", advances, "advances")];
-    if (paid > advances) figures.push(figure("확정 후 지급액 / Đã trả sau khi chốt", paid - advances, "paid-after"));
+    if (paid > advances) figures.push(figure("잔액 지급 기록 / Đã trả phần còn lại", paid - advances, "paid-after"));
     figures.push(figure(run ? "남은 지급액 / Còn phải trả" : "예상 남은 지급액 / Còn phải trả dự kiến", balance == null ? null : Math.max(0, balance), "due"));
     if (balance < 0) figures.push(figure("초과 지급액 / Đã trả dư", -balance, "overpaid"));
-    const canPay = run && balance > 0 && !state.employees.find(employee => employee.id === row.employee_id)?.archived_at;
-    mount.innerHTML = `<div class="payment-totals">${figures.join("")}</div>${canPay ? '<button type="button" id="paySettlementBalance">잔액 지급 및 서명 / Trả số còn lại và ký</button>' : ""}`;
+    const activeEmployee = !state.employees.find(employee => employee.id === row.employee_id)?.archived_at;
+    const settlementAction = activeEmployee && settlement && !settlement.settled
+      ? balance>0 ? "잔액 지급 및 서명 / Trả số còn lại và ký"
+        : settlement.receiptPayment ? "기존 지급 서명으로 확정 / Ký khoản đã trả và chốt lương" : "" : "";
+    mount.innerHTML = `${paymentStatusHtml(settlement,paid,balance,"settlement")}<div class="payment-totals">${figures.join("")}</div>${settlementAction ? `<button type="button" id="paySettlementBalance">${settlementAction}</button>` : ""}`;
   }
-  function paymentBalanceHtml(total,paid,confirmed,completedOnly=false){
+  function paymentBalanceHtml(total,paid,{settlement=null,completedOnly=false}={}){
     const remaining=total==null?null:total-paid;
-    return `<div class="payment-totals"><div><small>${confirmed?"확정 급여 / Lương đã chốt":completedOnly?"완료 근무 예상 / Dự kiến theo ca đã hoàn tất":"예상 급여 / Lương dự kiến"}</small><strong data-testid="payment-expected">${total==null?"미산정 / Chưa tính":money(total)+" VND"}</strong></div><div><small>실제 지급 / Đã trả</small><strong data-testid="payment-paid">${money(paid)} VND</strong></div><div><small>${remaining<0&&!completedOnly?"초과 지급 / Trả dư":confirmed?"남은 금액 / Còn lại":"예상 남은 금액 / Còn lại dự kiến"}</small><strong data-testid="payment-remaining">${remaining==null?"급여 확정 후 계산 / Tính sau khi chốt":money(completedOnly?remaining:Math.abs(remaining))+" VND"}</strong></div></div>`;
+    const salaryLabel=settlement?(settlement.settled?"확정 급여 / Lương đã chốt":"산정 급여 / Lương đã tính")
+      :completedOnly?"완료 근무 예상 / Dự kiến theo ca đã hoàn tất":"예상 급여 / Lương dự kiến";
+    return `${paymentStatusHtml(settlement,paid,remaining,"payment")}<div class="payment-totals"><div><small>${salaryLabel}</small><strong data-testid="payment-expected">${total==null?"미산정 / Chưa tính":money(total)+" VND"}</strong></div><div><small>실제 지급 / Đã trả</small><strong data-testid="payment-paid">${money(paid)} VND</strong></div><div><small>${remaining<0&&!completedOnly?"초과 지급 / Trả dư":settlement?"남은 금액 / Còn lại":"예상 남은 금액 / Còn lại dự kiến"}</small><strong data-testid="payment-remaining">${remaining==null?"급여 산정 후 표시 / Hiện sau khi tính lương":money(completedOnly?remaining:Math.abs(remaining))+" VND"}</strong></div></div>`;
   }
   function paymentMonthCorrectionHtml(payment){
     const notice=window.DGV_PAYROLL_RECEIPTS?.payrollMonthCorrectionNote(payment.original_payroll_month,payment.payroll_month);
     return notice?`<p class="muted" data-payroll-month-correction>${esc(notice)}</p>`:"";
   }
-  function renderPaymentDetail(row,run){
+  function renderPaymentDetail(row,run,total,settlement){
     const payments=app.paymentsFor(row.employee_id).slice().sort((a,b)=>b.paid_on.localeCompare(a.paid_on)||String(b.created_at||"").localeCompare(String(a.created_at||""))),reversals=state.reversals||[];
-    const paid=app.paidForEmployee(row.employee_id),total=run?app.totalFor(run):app.estimatedPay(row);
+    const paid=settlement?.paid ?? app.paidForEmployee(row.employee_id);
     const completedOnly=!run&&row.hourlyCompletedShiftEstimate!=null;
-    const paymentButtonLabel = run && paid >= total ? "다른 급여월 지급 / Trả lương kỳ khác"
-      : run ? "+ 지급하고 서명 받기 / Trả và ký nhận" : "+ 조기·수시 지급 후 서명 / Tạm ứng, trả và ký";
-    $("paymentArea").innerHTML=`<div id="paymentTotals">${paymentBalanceHtml(total,paid,!!run,completedOnly)}</div>${run?"":'<p class="muted">월급날 전 선지급·단기 알바 수시 지급을 기록할 수 있습니다. 같은 급여월의 이미 지급한 금액은 최종 정산에서 차감됩니다. 예상 잔액은 근무·급여 검토 후 달라질 수 있습니다.<br />Có thể tạm ứng hoặc trả linh hoạt trước khi chốt. Khoản đã trả cùng kỳ được trừ khi quyết toán; số dư dự kiến có thể thay đổi.</p>'}<button id="addPayment">${paymentButtonLabel}</button><div class="payment-cards">${payments.map(p=>{const reversal=reversals.find(r=>r.payment_id===p.id),files=(state.attachments||[]).filter(a=>a.payment_id===p.id),signed=files.some(f=>f.evidence_type==="signature");return `<article class="payment-card ${reversal?"reversed":""}" data-payment-card="${esc(p.id)}"><strong>지급일 / Ngày trả ${esc(p.paid_on)} · ${p.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"} · ${money(p.amount)} VND</strong>${p.created_at?`<p class="muted">입력 시각 / Ghi nhận ${esc(new Date(p.created_at).toLocaleString("ko-KR",{timeZone:"Asia/Ho_Chi_Minh",hour12:false}))} (VN)</p>`:""}<p class="muted">${!p.run_id?"조기·수시 지급 / Tạm ứng, trả linh hoạt · ":""}${esc(p.reference||"")} ${esc(p.note||"")}</p>${paymentMonthCorrectionHtml(p)}${reversal?`<p class="badge warn">취소 / Đã hủy · ${esc(reversal.reason)}</p>`:`<p class="badge ${signed?"":"warn"}" data-signature-status="${esc(p.id)}">${signed?"서명 저장됨 / Đã lưu chữ ký":"서명 대기 / Chờ ký"}</p><div class="actions"><button data-signature="${esc(p.id)}">${signed?"서명 추가 / Thêm chữ ký":"서명 받기 / Nhận chữ ký"}</button><button class="quiet" data-evidence="${esc(p.id)}">증빙 첨부 / Chứng từ</button><button class="quiet" data-reverse="${esc(p.id)}">지급 취소 / Hủy ghi nhận</button></div>`}${files.map(f=>`<p class="muted">${esc(legalNames[f.evidence_type]||f.evidence_type)} · ${esc(f.signed_name||f.filename)} <button class="quiet" data-file="${esc(f.id)}">보기 / Xem</button></p>`).join("")}</article>`;}).join("")||'<p class="muted">지급내역 없음 / Chưa thanh toán</p>'}</div>`;
+    const paymentButtonLabel = run && paid >= total ? "다른 급여월 지급 / Trả lương kỳ khác" : "+ 지급 기록 열기 / Mở ghi nhận thanh toán";
+    $("paymentArea").innerHTML=`<div id="paymentTotals">${paymentBalanceHtml(total,paid,{settlement,completedOnly})}</div>${run?"":'<p class="muted">같은 급여월의 선지급액은 정산 잔액에서 차감됩니다. / Khoản tạm ứng cùng kỳ được trừ vào số dư khi quyết toán.</p>'}<button id="addPayment">${paymentButtonLabel}</button><div class="payment-cards">${payments.map(p=>{const reversal=reversals.find(r=>r.payment_id===p.id),files=(state.attachments||[]).filter(a=>a.payment_id===p.id),signed=files.some(f=>f.evidence_type==="signature");return `<article class="payment-card ${reversal?"reversed":""}" data-payment-card="${esc(p.id)}"><strong>지급일 / Ngày trả ${esc(p.paid_on)} · ${p.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"} · ${money(p.amount)} VND</strong>${p.created_at?`<p class="muted">입력 시각 / Ghi nhận ${esc(new Date(p.created_at).toLocaleString("ko-KR",{timeZone:"Asia/Ho_Chi_Minh",hour12:false}))} (VN)</p>`:""}<p class="muted">${!p.run_id?"조기·수시 지급 / Tạm ứng, trả linh hoạt · ":""}${esc(p.reference||"")} ${esc(p.note||"")}</p>${paymentMonthCorrectionHtml(p)}${reversal?`<p class="badge warn">취소 / Đã hủy · ${esc(reversal.reason)}</p>`:`<p class="badge ${signed?"":"warn"}" data-signature-status="${esc(p.id)}">${signed?"서명 저장됨 / Đã lưu chữ ký":"서명 대기 / Chờ ký"}</p><div class="actions"><button data-signature="${esc(p.id)}">${signed?"서명 추가 / Thêm chữ ký":"서명 받기 / Nhận chữ ký"}</button><button class="quiet" data-evidence="${esc(p.id)}">증빙 첨부 / Chứng từ</button><button class="quiet" data-reverse="${esc(p.id)}">지급 취소 / Hủy ghi nhận</button></div>`}${files.map(f=>`<p class="muted">${esc(legalNames[f.evidence_type]||f.evidence_type)} · ${esc(f.signed_name||f.filename)} <button class="quiet" data-file="${esc(f.id)}">보기 / Xem</button></p>`).join("")}</article>`;}).join("")||'<p class="muted">지급내역 없음 / Chưa thanh toán</p>'}</div>`;
   }
-  function renderAutoAttendance(row,run){
+  function renderAutoAttendance(row,run,settlement){
     $("autoAttendanceSummary")?.remove();
     const period=window.DGV_PAYROLL_CONVERSIONS?.currentAttendance(row);
     const days=(row.daily||[]).filter(day=>!period||(day.date>=period.from&&day.date<=period.to)),completed=days.reduce((count,day)=>count+(day.workIntervals?.length||0),0),pending=days.filter(day=>day.attendanceStatus==="in_progress").length,missing=days.filter(day=>day.attendanceStatus==="missing"||day.attendanceStatus==="ambiguous").length;
     const currentMinutes=period?period.minutes:row.settlementMode==="employment_segments"?row.minutes:(row.monthlyActualMinutes??row.minutes??0);
     const missingTerms=(row.summaryIssueCodes||[]).includes("terms")||days.some(day=>(day.issueCodes||[]).includes("terms"));
     const status=pending?`퇴근 대기 ${pending}일 / Chờ giờ ra: ${pending} ngày`:missing?`누락·불일치 ${missing}일 / Thiếu hoặc không khớp: ${missing} ngày`:"자동 반영 / Tự động ghi nhận";
-    $("detailSummary").insertAdjacentHTML("afterend",`<section id="autoAttendanceSummary" class="notice"><h3>출퇴근 자동 반영 / Chấm công tự động</h3><p>현재 인정 근무시간 / Giờ đã ghi nhận: <strong data-testid="auto-attendance-minutes">${hours(currentMinutes)}</strong> · <strong data-testid="auto-attendance-status">${esc(status)}</strong></p><p>출퇴근이 짝을 이룬 구간은 짧은 근무도 자동 합산됩니다. 별도 근무 확정은 필요 없습니다. / Tự cộng các cặp giờ vào–ra, kể cả ca ngắn; không cần duyệt chấm công.</p><p class="muted">완료 구간 ${completed}건 / ${completed} khoảng hoàn tất${pending||missing?` · 퇴근 대기 ${pending}일 · 누락·불일치 ${missing}일: 미완성·불일치 구간만 합산에서 제외합니다. / Chờ giờ ra: ${pending}; thiếu hoặc không khớp: ${missing}. Chỉ loại khoảng chưa hoàn tất hoặc không khớp.`:""}${missingTerms?"<br />근무시간은 반영되었으며, 급여 금액 계산에는 급여조건 등록이 필요합니다. / Giờ đã được ghi nhận; cần điều kiện lương để tính số tiền.":row.hourlyCompletedShiftEstimate!=null?"<br />완료 근무분은 예상 급여에 반영했습니다. 퇴근 기록이 있어야 확정할 수 있습니다. / Đã tính dự kiến theo ca hoàn tất; cần giờ ra để chốt lương.":row.baseAmount==null?"<br />완료된 근무시간은 반영했습니다. 급여 금액은 아래 확인 항목을 해결한 뒤 계산됩니다. / Đã ghi giờ hoàn tất; xử lý các mục bên dưới để tính lương.":""}${days.some(day=>day.attendanceDefaultUsed)&&row.breakPolicy!=="none"?"<br />시간 계산에 기본 근무 10:00–20:00, 휴게 12:00–14:00를 적용했습니다. / Áp dụng lịch mặc định 10:00–20:00, nghỉ 12:00–14:00.":""}${run?"<br />위 시간은 현재 출퇴근 자료 기준입니다. 확정 급여와 지급·서명 내역은 유지됩니다. / Giờ theo chấm công hiện tại; giữ nguyên lương đã chốt, khoản trả và chữ ký.":""}</p></section>`);
+    const savedWageNotice=run?(settlement?.settled
+      ?"<br />확정 당시 근무시간은 급여대장에서 확인하세요. / Xem số giờ tại thời điểm chốt lương trong bảng lương."
+      :"<br />급여 산정 당시 근무시간은 급여대장에서 확인하세요. / Xem số giờ dùng để tính lương trong bảng lương."):"";
+    $("detailSummary").insertAdjacentHTML("afterend",`<section id="autoAttendanceSummary" class="notice"><h3>출퇴근 자동 반영 / Chấm công tự động</h3><p>현재 인정 근무시간 / Giờ đã ghi nhận: <strong data-testid="auto-attendance-minutes">${hours(currentMinutes)}</strong> · <strong data-testid="auto-attendance-status">${esc(status)}</strong></p><p>출퇴근이 짝을 이룬 구간은 짧은 근무도 자동 합산됩니다. 별도 근무 확정은 필요 없습니다. / Tự cộng các cặp giờ vào–ra, kể cả ca ngắn; không cần duyệt chấm công.</p><p class="muted">완료 구간 ${completed}건 / ${completed} khoảng hoàn tất${pending||missing?` · 퇴근 대기 ${pending}일 · 누락·불일치 ${missing}일: 미완성·불일치 구간만 합산에서 제외합니다. / Chờ giờ ra: ${pending}; thiếu hoặc không khớp: ${missing}. Chỉ loại khoảng chưa hoàn tất hoặc không khớp.`:""}${missingTerms?"<br />근무시간은 반영되었으며, 급여 금액 계산에는 급여조건 등록이 필요합니다. / Giờ đã được ghi nhận; cần điều kiện lương để tính số tiền.":row.hourlyCompletedShiftEstimate!=null?"<br />완료 근무분은 예상 급여에 반영했습니다. 퇴근 기록이 있어야 확정할 수 있습니다. / Đã tính dự kiến theo ca hoàn tất; cần giờ ra để chốt lương.":row.baseAmount==null?"<br />완료된 근무시간은 반영했습니다. 급여 금액은 아래 확인 항목을 해결한 뒤 계산됩니다. / Đã ghi giờ hoàn tất; xử lý các mục bên dưới để tính lương.":""}${days.some(day=>day.attendanceDefaultUsed)&&row.breakPolicy!=="none"?"<br />시간 계산에 기본 근무 10:00–20:00, 휴게 12:00–14:00를 적용했습니다. / Áp dụng lịch mặc định 10:00–20:00, nghỉ 12:00–14:00.":""}${savedWageNotice}</p></section>`);
     if(period)$("autoAttendanceSummary").insertAdjacentHTML("beforeend",'<p class="muted">'+esc(DGV_PAYROLL_CONVERSIONS.attendanceLabel(period))+' · 전환 이후 근무시간만 표시합니다. 이전 근무는 전환 전 근무기록에서 확인할 수 있습니다. / Chỉ hiển thị chấm công từ lần chuyển; xem giai đoạn trước trong lịch sử. '+(period.type==='part_time'?'파트타임은 휴게 자동 차감 없이 계산합니다. / Bán thời gian không tự trừ giờ nghỉ.':'정규직은 해당 기간의 휴게시간을 차감합니다. / Toàn thời gian trừ giờ nghỉ theo điều kiện đã lưu.')+'</p>');
     else if(row.breakPolicy==="none")$("autoAttendanceSummary").insertAdjacentHTML("beforeend",'<p class="muted">파트타임 근무는 점심·휴게시간을 차감하지 않습니다. / Không trừ giờ nghỉ trưa đối với nhân viên bán thời gian.</p>');
   }
@@ -401,9 +414,10 @@
   }
   function renderMonthlyDraft(values) {
     renderPayRounding(values?.payRounding);
-    renderSettlementAmounts(values?.row || app.selected(), null, values?.total);
+    const row=values?.row || app.selected();
+    renderSettlementAmounts(row,null,values?.total);
+    if(row&&$("paymentTotals"))$("paymentTotals").innerHTML=paymentBalanceHtml(values?.total,app.paidForEmployee(row.employee_id));
     if(!values)return;
-    if($("paymentTotals"))$("paymentTotals").innerHTML=paymentBalanceHtml(values.total,app.paidForEmployee(values.row.employee_id),false);
     if(values.unpaidRestDeduction)renderUnpaidRestSummary(values.unpaidRestDeduction,true);
     if(values.row.settlementMode!=="monthly_net")return;
     const rate=document.querySelector('[data-testid="month-hourly-rate"]'),extra=document.querySelector('[data-testid="month-extra-amount"]');
@@ -445,7 +459,7 @@
     if(!state.loaded||generation!==taxPreviewGeneration||scope!==taxScope())return;
     const model=DGV_PAYROLL_TAX.summarizePayroll(input),missing=kind==="tax"?model.warnings.filter(w=>w.code==="MISSING_NATIONAL_ID"):[];
     $("taxPreview").hidden=false;
-    $("taxPreview").innerHTML=`<p><strong>${esc($("month").value)} · ${esc($("exportKind").selectedOptions[0].textContent)}</strong></p><p>직원 / Nhân viên ${model.rows.length} · 확정급여 / Lương ${money(model.totals.approved)} · 지급 / Đã trả ${money(model.totals.paid)} · 미지급 / Còn lại ${money(model.totals.outstanding)} VND</p>${kind==="tax"?`<p class="notice ${missing.length?"error":""}">신분증 번호 / Số định danh: ${model.rows.length-missing.length}/${model.rows.length}명 등록. ${missing.length?"직원 정보에서 미등록 번호를 입력한 뒤 다시 확인하세요. / Bổ sung số định danh trong thông tin nhân viên.":"세무 제출용 파일·인쇄에는 신분증 번호 전체가 포함됩니다. / Tệp và bản in thuế có đầy đủ số định danh."}</p>`:""}${model.warnings.length?`<details open><summary>검토 사항 / Cần kiểm tra (${model.warnings.length})</summary><ul class="issue-list">${model.warnings.map(w=>`<li>${esc(w.name)}: ${esc(w.message)}</li>`).join("")}</ul></details>`:'<p class="muted">기록된 검토 경고 없음 / Không có cảnh báo.</p>'}<label class="check"><input id="taxReviewed" type="checkbox" ${missing.length?"disabled":""} /> 대상 월·직원·검토 사항${kind==="tax"?"과 신분증 번호 포함":""}을 확인했습니다. / Đã kiểm tra kỳ, nhân viên${kind==="tax"?" và việc đưa số định danh vào báo cáo":""}.</label><div class="actions"><button id="downloadTax" disabled>Excel 다운로드 / Tải Excel</button><button id="printTax" class="quiet" disabled>인쇄 · PDF / In · PDF</button><button id="closeTaxPreview" class="quiet">닫기 / Đóng</button></div>`;
+    $("taxPreview").innerHTML=`<p><strong>${esc($("month").value)} · ${esc($("exportKind").selectedOptions[0].textContent)}</strong></p><p>직원 / Nhân viên ${model.rows.length} · 산정 급여 / Lương đã tính ${money(model.totals.approved)} · 지급 / Đã trả ${money(model.totals.paid)} · 미지급 / Còn lại ${money(model.totals.outstanding)} VND</p>${kind==="tax"?`<p class="notice ${missing.length?"error":""}">신분증 번호 / Số định danh: ${model.rows.length-missing.length}/${model.rows.length}명 등록. ${missing.length?"직원 정보에서 미등록 번호를 입력한 뒤 다시 확인하세요. / Bổ sung số định danh trong thông tin nhân viên.":"세무 제출용 파일·인쇄에는 신분증 번호 전체가 포함됩니다. / Tệp và bản in thuế có đầy đủ số định danh."}</p>`:""}${model.warnings.length?`<details open><summary>검토 사항 / Cần kiểm tra (${model.warnings.length})</summary><ul class="issue-list">${model.warnings.map(w=>`<li>${esc(w.name)}: ${esc(w.message)}</li>`).join("")}</ul></details>`:'<p class="muted">기록된 검토 경고 없음 / Không có cảnh báo.</p>'}<label class="check"><input id="taxReviewed" type="checkbox" ${missing.length?"disabled":""} /> 대상 월·직원·검토 사항${kind==="tax"?"과 신분증 번호 포함":""}을 확인했습니다. / Đã kiểm tra kỳ, nhân viên${kind==="tax"?" và việc đưa số định danh vào báo cáo":""}.</label><div class="actions"><button id="downloadTax" disabled>Excel 다운로드 / Tải Excel</button><button id="printTax" class="quiet" disabled>인쇄 · PDF / In · PDF</button><button id="closeTaxPreview" class="quiet">닫기 / Đóng</button></div>`;
     if(kind==="ledger")$("taxPreview").insertAdjacentHTML("afterbegin",'<p class="notice">급여대장 인쇄에는 신분증번호·전화번호와 해당 지급 건의 저장된 서명이 포함됩니다. Excel 양식은 유지됩니다. / Ban in gom CCCD, dien thoai va chu ky cua tung khoan tra.</p>');
   }
   let receiptPreview=null,receiptGeneration=0,receiptPrintWindow=null;
@@ -591,7 +605,7 @@
       if(!popup.closed){popup.focus();popup.print();}
     }catch(error){popup?.close();throw error;}finally{if(receiptPrintWindow===popup)receiptPrintWindow=null;}});
   });
-  let evidenceDraft=null;
+  let evidenceDraft=null,settlementSignature=null;
   function openEvidence(paymentId,kind,fallback) {
     requireLoaded();
     const payment=state.payments.find(p=>p.id===paymentId)||rangeData?.payments.find(p=>p.id===paymentId)||fallback?.payment;
@@ -600,18 +614,36 @@
     if(!payment||!employee||!(payment.payroll_month||run?.month))throw new Error("지급내역을 다시 조회해 주세요. / Tra cứu lại thanh toán.");
     if((state.reversals||[]).some(r=>r.payment_id===paymentId)||(rangeData?.reversals||[]).some(r=>r.payment_id===paymentId))throw new Error("취소된 지급에는 서명할 수 없습니다. / Không ký thanh toán đã hủy.");
     evidencePayment=paymentId;evidenceDraft=null;
+    const job=(state.serviceDetails||[]).find(d=>d.payment_id===paymentId)||fallback?.serviceDetails;
+    showEvidenceDialog({payment,employee,month:payment.payroll_month||run.month,kind,job});
+  }
+  function openSettlementSignature({employee,month,amount,paidOn,method,paymentId,requestId,previouslyPaid=false,onSave,onCancel}) {
+    requireLoaded();
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if ($("evidenceDialog").open || !employee || !uuid.test(paymentId) || !uuid.test(requestId) || requestId[14]!=="8" || typeof onSave!=="function") {
+      throw new Error("급여 정산 정보를 다시 확인해 주세요. / Kiểm tra lại thông tin quyết toán lương.");
+    }
+    const payment={id:paymentId,amount,paid_on:paidOn,method};
+    settlementSignature={storagePath:`${paymentId}/${requestId}.png`,previouslyPaid,onSave,onCancel,draft:null};
+    showEvidenceDialog({payment,employee,month,kind:"signature",settlement:true,previouslyPaid});
+  }
+  function showEvidenceDialog({payment,employee,month,kind,job,settlement=false,previouslyPaid=false}) {
     const form=$("evidenceForm");form.reset();
+    $("evidenceDialog").toggleAttribute("data-settlement-signature",settlement);
     field(form,"evidence_type").value=kind||(payment.method==="bank"?"bank_transfer":"receipt");
+    field(form,"evidence_type").parentElement.hidden=settlement;
     field(form,"signed_name").value=employee.name;
     const signature=kind==="signature";
-    const service=employee.payee_type==='service',job=(state.serviceDetails||[]).find(d=>d.payment_id===paymentId)||fallback?.serviceDetails;
-    $("evidenceTitle").textContent=signature?(service?'외주 작업비 수령 서명 / Ký nhận tiền dịch vụ':'급여 수령 서명 / Ký nhận lương'):'지급 증빙 / Chứng từ thanh toán';
+    const service=employee.payee_type==='service';
+    $("evidenceTitle").textContent=settlement?"급여 수령 서명 및 정산 / Ký nhận và quyết toán lương"
+      :signature?(service?'외주 작업비 수령 서명 / Ký nhận tiền dịch vụ':'급여 수령 서명 / Ký nhận lương'):'지급 증빙 / Chứng từ thanh toán';
+    form.querySelector('button[type="submit"]').textContent=settlement?"서명 저장 및 급여 확정 / Lưu chữ ký và chốt lương":"저장 / Lưu";
     $("signatureCanvas").setAttribute('aria-label',service?'외주 작업비 수령 서명 / Ký nhận dịch vụ':'급여 수령 서명 / Chữ ký nhận lương');
     field(form,'acknowledged').parentElement.lastChild.textContent=service?' 작업비 수령을 확인합니다. / Xác nhận đã nhận tiền dịch vụ.':' 급여 수령을 확인합니다. / Xác nhận đã nhận lương.';
-    $("evidencePaymentSummary").dataset.paymentId=paymentId;
-    $("evidencePaymentSummary").innerHTML=`<strong>${esc(employee.name)}</strong><p>${esc(payment.paid_on)} · ${payment.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"}<br /><strong>${money(payment.amount)} VND</strong><br />${service?`작업 / Công việc ${esc(job?.description||'')} · ${esc(job?.work_from||'')} ~ ${esc(job?.work_to||'')}`:`급여월 / Tháng lương ${esc((payment.payroll_month||run.month).slice(0,7))}`}</p>${paymentMonthCorrectionHtml(payment)}`;
+    $("evidencePaymentSummary").dataset.paymentId=payment.id;
+    $("evidencePaymentSummary").innerHTML=`<strong>${esc(employee.name)}</strong><p>${esc(payment.paid_on)} · ${payment.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"}<br /><strong>${money(payment.amount)} VND</strong><br />${service?`작업 / Công việc ${esc(job?.description||'')} · ${esc(job?.work_from||'')} ~ ${esc(job?.work_to||'')}`:`급여월 / Tháng lương ${esc(month.slice(0,7))}`}</p>${previouslyPaid?'<p class="muted">기존 지급 건의 영수증에 서명합니다. 추가 지급액 0 VND. / Ký nhận khoản đã trả. Chi thêm 0 VND.</p>':""}${paymentMonthCorrectionHtml(payment)}`;
     $("signatureArea").hidden=!signature;$("evidenceFileLabel").hidden=signature;
-    clearSignature();openDialog("evidenceDialog");
+    lockSettlementSignature(false);clearSignature();openDialog("evidenceDialog");
   }
   async function uploadImmutable(path,bytes,mime){
     try{return await result(db.storage.from("payroll-evidence").upload(path,new Blob([bytes],{type:mime}),{contentType:mime,upsert:false}));}
@@ -624,19 +656,62 @@
       return {path};
     }
   }
+  async function captureSignature(form) {
+    const signedName=field(form,"signed_name").value.trim();
+    if(!signatureDrawn||!signedName||!field(form,"acknowledged").checked)throw new Error("수령인·서명·수령확인을 입력하세요. / Nhập tên, ký và xác nhận nhận lương.");
+    const blob=await new Promise(resolve=>$("signatureCanvas").toBlob(resolve,"image/png"));
+    if(!blob)throw new Error("서명 이미지를 만들지 못했습니다. 다시 시도해 주세요. / Không tạo được ảnh chữ ký; thử lại.");
+    return {file:new File([blob],"signature.png",{type:"image/png"}),signedName,acknowledgedAt:new Date().toISOString()};
+  }
+  async function submitSettlementSignature(settlement,form) {
+    if (!settlement.draft) {
+      const {file,signedName,acknowledgedAt}=await captureSignature(form);
+      if(file.size<1||file.size>5242880)throw new Error("5 MB 이하 증빙을 선택하세요. / Chọn chứng từ tối đa 5 MB.");
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      settlement.draft={bytes,receipt:{storagePath:settlement.storagePath,byteSize:file.size,signedName,acknowledgedAt},uploaded:false,uploadAttempted:false,commitUncertain:false};
+    }
+    const draft=settlement.draft;
+    if (settlementSignature!==settlement || !$("evidenceDialog").open || !state.loaded) return;
+    if (!draft.uploaded) {
+      draft.uploadAttempted=true;
+      await uploadImmutable(settlement.storagePath,draft.bytes,"image/png");
+      draft.uploaded=true;
+    }
+    if (settlementSignature!==settlement || !$("evidenceDialog").open || !state.loaded) return;
+    draft.commitUncertain=true;
+    try {
+      await settlement.onSave(draft.receipt);
+    } catch(error) {
+      if (error?.settlementRejected && settlementSignature===settlement) {
+        draft.commitUncertain=false;
+        $("evidenceDialog").close();
+      }
+      throw error;
+    }
+    if (settlementSignature!==settlement) return;
+    settlementSignature=null;
+    $("evidenceDialog").close();
+    try {await load();}
+    catch(error) {
+      if(error.message==="AUTH_REQUIRED")throw error;
+      throw new Error("급여 확정과 수령 서명이 저장되었습니다. 목록은 새로고침해 주세요. / Đã chốt lương và lưu chữ ký. Hãy tải lại danh sách.");
+    }
+    notice(settlement.previouslyPaid
+      ? "기존 지급 건의 수령 서명을 저장하고 급여를 확정했습니다. / Đã lưu chữ ký cho khoản đã trả và chốt lương."
+      : "지급 기록과 수령 서명을 저장하고 급여를 확정했습니다. / Đã ghi thanh toán, lưu chữ ký và chốt lương.");
+  }
   async function submitEvidence() {
-    const form=$("evidenceForm"),kind=field(form,"evidence_type").value,isSignature=kind==="signature";
+    const form=$("evidenceForm");
+    if (settlementSignature) return submitSettlementSignature(settlementSignature,form);
+    const kind=field(form,"evidence_type").value,isSignature=kind==="signature";
     const paymentId=evidencePayment;
     if(!paymentId)throw new Error("지급내역을 다시 선택해 주세요. / Chọn lại thanh toán.");
     const reversals=await rows("payroll_payment_reversals",q=>q.eq("payment_id",paymentId));
     if(reversals.length)throw new Error("취소된 지급에는 서명할 수 없습니다. / Không ký thanh toán đã hủy.");
     let file=field(form,"file").files[0],signedName=null,ack=null;
     if(isSignature){
-      signedName=field(form,"signed_name").value.trim();
-      if(!signatureDrawn||!signedName||!field(form,"acknowledged").checked)throw new Error("수령인·서명·수령확인을 입력하세요. / Nhập tên, ký và xác nhận nhận lương.");
-      const blob=await new Promise(resolve=>$("signatureCanvas").toBlob(resolve,"image/png"));
-      if(!blob)throw new Error("서명 이미지를 만들지 못했습니다. 다시 시도해 주세요. / Không tạo được ảnh chữ ký; thử lại.");
-      file=new File([blob],"signature.png",{type:"image/png"});ack=new Date().toISOString();
+      const signature=await captureSignature(form);
+      file=signature.file;signedName=signature.signedName;ack=signature.acknowledgedAt;
     }
     if(!file||file.size<1||file.size>5242880)throw new Error("5 MB 이하 증빙을 선택하세요. / Chọn chứng từ tối đa 5 MB.");
     const bytes=new Uint8Array(await file.arrayBuffer()),prefix=Array.from(bytes.slice(0,12));
@@ -653,15 +728,35 @@
     try{await load();}catch(error){if(error.message==="AUTH_REQUIRED")throw error;throw new Error("증빙·서명은 저장되었습니다. 목록은 새로고침해 주세요. / Đã lưu chứng từ, chữ ký. Vui lòng tải lại danh sách.");}
     notice(isSignature?"이 지급 건의 수령 서명을 저장했습니다. / Đã lưu chữ ký cho lần thanh toán này.":"지급 증빙을 저장했습니다. / Đã lưu chứng từ.");
   }
+  function lockSettlementSignature(locked) {
+    const form=$("evidenceForm");
+    $("clearSignature").disabled=locked;
+    field(form,"signed_name").disabled=locked;
+    field(form,"acknowledged").disabled=locked;
+    $("signatureCanvas").setAttribute("aria-disabled",String(locked));
+  }
   function clearSignature(){const canvas=$("signatureCanvas"),ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);signatureDrawn=false;drawing=null;strokeLength=0;}
   const canvas=$("signatureCanvas"),ctx=canvas.getContext("2d");let drawing=null,lastPoint=null,strokeLength=0;
   const point=event=>{const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(canvas.width,(event.clientX-r.left)*canvas.width/r.width)),Math.max(0,Math.min(canvas.height,(event.clientY-r.top)*canvas.height/r.height))];};
-  canvas.addEventListener("pointerdown",event=>{if(state.busy||drawing!==null||event.button>0)return;drawing=event.pointerId;canvas.setPointerCapture(event.pointerId);lastPoint=point(event);ctx.beginPath();ctx.moveTo(...lastPoint);ctx.strokeStyle="#20392c";ctx.lineWidth=5;ctx.lineCap="round";ctx.lineJoin="round";event.preventDefault();});
+  canvas.addEventListener("pointerdown",event=>{if(state.busy||settlementSignature?.draft||drawing!==null||event.button>0)return;drawing=event.pointerId;canvas.setPointerCapture(event.pointerId);lastPoint=point(event);ctx.beginPath();ctx.moveTo(...lastPoint);ctx.strokeStyle="#20392c";ctx.lineWidth=5;ctx.lineCap="round";ctx.lineJoin="round";event.preventDefault();});
   canvas.addEventListener("pointermove",event=>{if(state.busy||drawing!==event.pointerId)return;const next=point(event);strokeLength+=Math.hypot(next[0]-lastPoint[0],next[1]-lastPoint[1]);ctx.lineTo(...next);ctx.stroke();lastPoint=next;signatureDrawn=strokeLength>10;event.preventDefault();});
   for(const event of ["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(event,()=>{drawing=null;});
-  $("clearSignature").addEventListener("click",()=>{if(!state.busy)clearSignature();});
+  $("clearSignature").addEventListener("click",()=>{if(!state.busy&&!settlementSignature?.draft)clearSignature();});
   $("evidenceDialog").addEventListener("cancel",event=>{if(state.busy)event.preventDefault();});
-  $("evidenceDialog").addEventListener("close",()=>{evidencePayment=null;evidenceDraft=null;$("evidenceForm").reset();$("evidencePaymentSummary").replaceChildren();clearSignature();});
+  $("evidenceDialog").addEventListener("close",()=>{
+    if ($("evidenceDialog").open) return;
+    const settlement=settlementSignature;
+    settlementSignature=null;evidencePayment=null;evidenceDraft=null;
+    $("evidenceDialog").removeAttribute("data-settlement-signature");
+    $("evidenceForm").reset();$("evidencePaymentSummary").replaceChildren();
+    delete $("evidencePaymentSummary").dataset.paymentId;
+    lockSettlementSignature(false);clearSignature();
+    if (settlement?.draft?.uploadAttempted && !settlement.draft.commitUncertain) {
+      // The staging policy permits deletion only while no attachment refers to the object.
+      void result(db.storage.from("payroll-evidence").remove([settlement.storagePath])).catch(()=>{});
+    }
+    if (state.loaded) settlement?.onCancel?.();
+  });
   field($("evidenceForm"),"evidence_type").addEventListener("change",()=>{const signature=field($("evidenceForm"),"evidence_type").value==="signature";$("signatureArea").hidden=!signature;$("evidenceFileLabel").hidden=signature;});
   dialog("auditDialog",'<h2>변경 이력 / Lịch sử thay đổi</h2><div id="auditRows"></div><button type="button" data-close>닫기 / Đóng</button>');
   async function showAudit(){
@@ -735,7 +830,7 @@
     if(button.id==="saveReview")task(async()=>{const values={...app.draft(),revision:state.revision,month:$("month").value};await recordReview(values,reviewSnapshot(values));await load();notice("관리자 검토를 기록했습니다. / Đã lưu duyệt của quản trị.");});
     if(button.id==="newRule"){const form=$("ruleForm"),rule=(state.rules||[]).slice().sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0]||initialRules;form.reset();for(const name of [...Object.keys(ruleLabels),"night_start","night_end","monthly_proration","monthly_hour_basis"])field(form,name).value=rule[name]??"";field(form,"ot_enabled").checked=!!rule.ot_enabled;field(form,"effective_from").value=today();openDialog("ruleDialog");}
     if(button.id==="fillCandidates"){const form=$("dayForm"),day=app.selected()?.daily.find(d=>d.date===field(form,"work_date").value);if(!day)return;field(form,"overtime_intervals").value=formatIntervals(day.overtimeCandidates);field(form,"night_intervals").value=formatIntervals(day.nightCandidates);field(form,"overtime_approved").checked=!!day.overtimeCandidates?.length;field(form,"night_approved").checked=!!day.nightCandidates?.length;}
-    if(button.id==="adjustRun"||button.dataset.reverse){const form=$("amendForm");form.reset();form.dataset.action=button.dataset.reverse?"reverse":"adjust";form.dataset.target=button.dataset.reverse||app.runFor(state.selected).id;$("amendTitle").textContent=button.dataset.reverse?"지급 기록 취소 / Hoàn tác thanh toán":"확정급여 정정 / Điều chỉnh lương";$("amendAmountLabel").hidden=!!button.dataset.reverse;field(form,"amount").required=!button.dataset.reverse;actionRequest=crypto.randomUUID();openDialog("amendDialog");}
+    if(button.id==="adjustRun"||button.dataset.reverse){const form=$("amendForm");form.reset();form.dataset.action=button.dataset.reverse?"reverse":"adjust";form.dataset.target=button.dataset.reverse||app.runFor(state.selected).id;$("amendTitle").textContent=button.dataset.reverse?"지급 기록 취소 / Hoàn tác thanh toán":"급여 금액 정정 / Điều chỉnh lương";$("amendAmountLabel").hidden=!!button.dataset.reverse;field(form,"amount").required=!button.dataset.reverse;actionRequest=crypto.randomUUID();openDialog("amendDialog");}
     if(button.dataset.evidence)openEvidence(button.dataset.evidence);
     if(button.dataset.signature)openEvidence(button.dataset.signature,"signature");
     if(button.dataset.file){const popup=window.open("about:blank","_blank");task(async()=>{try{const file=state.attachments.find(f=>f.id===button.dataset.file),signed=await result(db.storage.from("payroll-evidence").createSignedUrl(file.storage_path,60));if(popup){popup.opener=null;popup.location.replace(signed.signedUrl);}else throw new Error("팝업을 허용하고 다시 여세요. / Cho phép cửa sổ bật lên.");}catch(error){popup?.close();throw error;}});}
@@ -768,7 +863,14 @@
   });
   $("ruleForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const form=$("ruleForm"),values=Object.fromEntries(new FormData(form));values.ot_enabled=field(form,"ot_enabled").checked;for(const name of Object.keys(ruleLabels))values[name]=values[name]===""?null:Number(values[name]);values.default_weekly_rest_days=[0];const errors=DGV_PAYROLL_RULES.validateRule(values);if(errors.length)throw new Error(errors.join("\n"));await result(db.from("payroll_rule_versions").insert(values));$("ruleDialog").close();await load();notice("새 적용일의 급여 규칙을 저장했습니다. / Đã lưu phiên bản quy tắc.");});});
   $("amendForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const form=$("amendForm"),reason=field(form,"reason").value.trim();if(form.dataset.action==="reverse")await result(db.rpc("payroll_reverse_payment",{p_payment_id:form.dataset.target,p_reason:reason,p_request_id:actionRequest}));else await result(db.rpc("payroll_adjust_run",{p_run_id:form.dataset.target,p_amount:amount(field(form,"amount").value),p_reason:reason,p_request_id:actionRequest}));$("amendDialog").close();await load();notice("정정 이력을 저장했습니다. / Đã lưu lịch sử điều chỉnh.");});});
-  $("evidenceForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{const controls=Array.from($("evidenceForm").querySelectorAll("input,select,button"));controls.forEach(control=>control.disabled=true);try{await submitEvidence();}finally{controls.forEach(control=>control.disabled=false);}});});
+  $("evidenceForm").addEventListener("submit",event=>{event.preventDefault();task(async()=>{
+    const controls=Array.from($("evidenceForm").querySelectorAll("input,select,button"));
+    controls.forEach(control=>control.disabled=true);
+    try{await submitEvidence();}finally{
+      controls.forEach(control=>control.disabled=false);
+      lockSettlementSignature(Boolean(settlementSignature?.draft));
+    }
+  });});
   $("archiveForm").addEventListener("submit",event=>{event.preventDefault();task(archiveSubmit);});
-  window.DGV_PAYROLL_ADVANCED={load:loadExtra,render,renderDetail,employeeEdit,employeeValues,termsEdit,termsValues,dayEdit,dayValues,recordReview,reviewSnapshot,renderMonthlyDraft,exportWorkbook,invalidate,openEvidence,signatureImage};
+  window.DGV_PAYROLL_ADVANCED={load:loadExtra,render,renderDetail,employeeEdit,employeeValues,termsEdit,termsValues,dayEdit,dayValues,recordReview,reviewSnapshot,renderMonthlyDraft,exportWorkbook,invalidate,openEvidence,openSettlementSignature,signatureImage};
 })();

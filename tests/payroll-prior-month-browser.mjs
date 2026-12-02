@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
+import { drawPayrollReceiptSignature } from "./helpers/payroll-navigation.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const origin = "https://prior-payroll-month.test";
@@ -245,9 +246,15 @@ try {
   assert.equal(await page.evaluate(() => __payrollTest.rpcs.length),previousRpcCount,"the current target's max prevents overpayment");
   await amount.fill("6880000");
   await submit();
-  await closeSignature();
-  const finalCall=await page.evaluate(() => __payrollTest.rpcs.find(call => call.name === "payroll_pay" && call.args.p_amount === 6880000));
-  assert.equal(finalCall.args.p_run_id,"synthetic-finalized-november");
+  const finalProof=page.locator("#evidenceDialog[data-settlement-signature]");
+  await finalProof.waitFor({state:"visible"});
+  assert.equal(await page.evaluate(() => __payrollTest.rpcs.length),previousRpcCount,"full payment for an older salary month waits for the receipt signature");
+  await drawPayrollReceiptSignature(page,"Synthetic November recipient");
+  await finalProof.locator('button[type="submit"]').click();
+  await page.locator("#evidenceDialog").waitFor({state:"hidden"});
+  await idle();
+  const finalCall=await page.evaluate(() => __payrollTest.rpcs.find(call => call.name === "payroll_settle_signed" && call.args.p_amount === 6880000));
+  assert.equal(finalCall.args.p_existing_run_id,"synthetic-finalized-november");
   assert.equal(finalCall.args.p_paid_on,"2026-12-03");
   assert.equal(await page.locator("#month").inputValue(),"2026-12");
 

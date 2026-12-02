@@ -11,6 +11,19 @@ export function installMock(initialRole) {
       payroll_rule_versions:[],payroll_reviews:[],payroll_run_adjustments:[],payroll_payment_reversals:[],payroll_attachments:[]
     }
   };
+  const settlementRequests = new Map();
+  function stableData(value) {
+    if (Array.isArray(value)) return value.map(stableData);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableData(value[key])]));
+    }
+    return value;
+  }
+  const stableJson = value => JSON.stringify(stableData(value));
+  function matchingReview(args,reason) {
+    const snapshot=stableJson(args.p_snapshot);
+    return state.db.payroll_reviews.find(row=>row.employee_id===args.p_employee_id&&row.month===args.p_month&&row.source_revision===args.p_expected_revision&&row.reason===reason&&stableJson(row.snapshot)===snapshot);
+  }
   function boundPayments() {
     return state.db.payroll_payments.map(payment => {
       const run = state.db.payroll_runs.find(row => row.id === payment.run_id);
@@ -91,6 +104,16 @@ export function installMock(initialRole) {
         if(state.deferStorageDownload){state.deferStorageDownload=false;await new Promise(resolve=>{state.releaseStorageDownload=resolve;});}
         if(state.failDownloadOnce){state.failDownloadOnce=false;return {data:null,error:{message:"Synthetic download failure"}};}
         return state.storageObjects[storagePath]?{data:new Blob([new Uint8Array(state.storageObjects[storagePath].bytes)],{type:state.storageObjects[storagePath].mime}),error:null}:{data:null,error:{message:"Synthetic missing object"}};
+      },
+      remove:async(paths)=>{
+        for(const storagePath of paths) {
+          const key=storagePath.split("/")[1]||"";
+          if(bucket!=="payroll-evidence"||key[14]!=="8"||state.db.payroll_attachments.some(row=>row.storage_path===storagePath)) {
+            return {data:null,error:{message:"Synthetic immutable storage object"}};
+          }
+        }
+        for(const storagePath of paths) delete state.storageObjects[storagePath];
+        return {data:paths.map(name=>({name})),error:null};
       }
     })},
     auth:{
@@ -144,6 +167,71 @@ export function installMock(initialRole) {
         state.db.payroll_imports.push(imported);
         return {data:{import_id:imported.id,inserted_count:inserted,duplicate_count:args.p_records.length-inserted,employee_count:2},error:null};
       }
+      if(name==="payroll_settle_signed") {
+        const fail=(message,definitive=true)=>({data:null,error:{message,...(definitive?{code:"P0001"}:{})}});
+        const submitted=stableJson(args),previous=settlementRequests.get(args.p_request_id);
+        if(previous)return previous.submitted===submitted?{data:previous.result,error:null}:fail("PAYROLL_PAYMENT_REQUEST_CONFLICT");
+        const session=state.db,revision=session.payroll_revision[0];
+        if(args.p_expected_revision!==revision.version)return fail("PAYROLL_STALE_RELOAD_REQUIRED");
+        if(!/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(args.p_request_id||""))return fail("PAYROLL_PAYMENT_REQUEST_REQUIRED");
+        const existing=session.payroll_runs.find(row=>row.employee_id===args.p_employee_id&&row.month===args.p_month);
+        if(existing&&!args.p_existing_run_id)return fail("PAYROLL_MONTH_ALREADY_FINALIZED");
+        if(args.p_existing_run_id&&existing?.id!==args.p_existing_run_id)return fail("PAYROLL_RUN_NOT_FOUND");
+        if(!existing&&(args.p_snapshot?.unresolved!==0||!args.p_review_reason))return fail("PAYROLL_UNRESOLVED_ATTENDANCE");
+        const reversed=new Set(session.payroll_payment_reversals.map(row=>row.payment_id));
+        const active=boundPayments().filter(payment=>payment.employee_id===args.p_employee_id&&payment.payroll_month===args.p_month&&!reversed.has(payment.id))
+          .sort((left,right)=>right.paid_on.localeCompare(left.paid_on)||(right.created_at||"").localeCompare(left.created_at||"")||right.id.localeCompare(left.id));
+        const total=existing?runBalances().find(run=>run.run_id===existing.id).total:args.p_base_amount+args.p_allowances-args.p_deductions;
+        const paid=active.reduce((sum,payment)=>sum+Number(payment.amount),0);
+        const amount=Math.max(0,total-paid);
+        if(args.p_amount!==amount)return fail("PAYROLL_SETTLEMENT_BALANCE_CHANGED");
+        const linked=existing?active.filter(payment=>payment.run_id===existing.id)
+          .sort((left,right)=>(right.created_at||"").localeCompare(left.created_at||"")||right.id.localeCompare(left.id)):[];
+        const latest=linked[0]??active[0],paymentId=amount>0?args.p_payment_id:latest?.id??null;
+        if(amount>0) {
+          if(paymentId!==args.p_request_id||!args.p_paid_on||!["cash","bank"].includes(args.p_method))return fail("PAYROLL_SETTLEMENT_PAYMENT_INVALID");
+          if(session.payroll_payments.some(row=>row.id===paymentId||row.request_id===args.p_request_id))return fail("PAYROLL_PAYMENT_REQUEST_CONFLICT");
+        } else if((args.p_payment_id??null)!==paymentId||[args.p_paid_on,args.p_method,args.p_reference,args.p_note].some(value=>value!=null)) {
+          return fail("PAYROLL_SETTLEMENT_BALANCE_CHANGED");
+        }
+        const validSignature=attachment=>{
+          const object=state.storageObjects[attachment.storage_path];
+          return attachment.payment_id===paymentId&&attachment.evidence_type==="signature"&&attachment.mime_type==="image/png"&&
+            attachment.signed_name&&attachment.acknowledged_at&&attachment.storage_path.startsWith(paymentId+"/")&&
+            object?.mime==="image/png"&&object.bytes.length===Number(attachment.byte_size);
+        };
+        const priorProof=amount===0&&paymentId?session.payroll_attachments.find(validSignature):null;
+        const timestamp=new Date().toISOString();
+        let attachment=null;
+        if(args.p_storage_path) {
+          const object=state.storageObjects[args.p_storage_path];
+          if(args.p_storage_path!==paymentId+"/"+args.p_request_id+".png"||object?.mime!=="image/png"||
+            object.bytes.length!==args.p_byte_size||!args.p_signed_name||!args.p_acknowledged_at) return fail("PAYROLL_EVIDENCE_OBJECT_MISMATCH");
+          attachment={id:crypto.randomUUID(),payment_id:paymentId,storage_path:args.p_storage_path,filename:"signature.png",
+            mime_type:"image/png",byte_size:args.p_byte_size,evidence_type:"signature",signed_name:args.p_signed_name,acknowledged_at:args.p_acknowledged_at,created_at:timestamp};
+        } else if(paymentId&&!priorProof) {
+          return fail("PAYROLL_SETTLEMENT_SIGNATURE_REQUIRED");
+        }
+        if(state.failSettlementOnce){state.failSettlementOnce=false;return fail("Synthetic settlement rejected before writes");}
+        const run=existing||{id:crypto.randomUUID(),employee_id:args.p_employee_id,month:args.p_month,base_amount:args.p_base_amount,
+          allowances:args.p_allowances,deductions:args.p_deductions,total,snapshot:structuredClone(args.p_snapshot),created_at:timestamp};
+        if(!existing) {
+          if(!matchingReview(args,args.p_review_reason))session.payroll_reviews.push({id:crypto.randomUUID(),employee_id:args.p_employee_id,
+            month:args.p_month,source_revision:args.p_expected_revision,snapshot:structuredClone(args.p_snapshot),reason:args.p_review_reason,created_at:timestamp});
+          session.payroll_runs.push(run);
+          revision.version++;
+        }
+        if(amount>0) {
+          session.payroll_payments.push({id:paymentId,run_id:run.id,employee_id:args.p_employee_id,payroll_month:args.p_month,
+            amount,paid_on:args.p_paid_on,method:args.p_method,reference:args.p_reference||"",note:args.p_note||"",request_id:args.p_request_id,created_at:timestamp});
+          revision.version++;
+        }
+        if(attachment){session.payroll_attachments.push(attachment);revision.version++;}
+        const result={run_id:run.id,payment_id:paymentId,attachment_id:attachment?.id??priorProof?.id??null};
+        settlementRequests.set(args.p_request_id,{submitted,result});
+        if(state.loseSettlementResponseOnce){state.loseSettlementResponseOnce=false;return fail("Synthetic lost settlement response",false);}
+        return {data:result,error:null};
+      }
       if(name==="payroll_finalize") {
         const run={id:crypto.randomUUID(),employee_id:args.p_employee_id,month:args.p_month,base_amount:args.p_base_amount,allowances:args.p_allowances,deductions:args.p_deductions,total:args.p_base_amount+args.p_allowances-args.p_deductions,snapshot:args.p_snapshot,created_at:new Date().toISOString()};
         state.db.payroll_runs.push(run);state.db.payroll_revision[0].version++;return {data:run.id,error:null};
@@ -174,9 +262,7 @@ export function installMock(initialRole) {
       }
       if(name==="payroll_review") {
         if(args.p_expected_revision!==state.db.payroll_revision[0].version)return {data:null,error:{message:"PAYROLL_STALE_RELOAD_REQUIRED"}};
-        const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
-        const snapshot=JSON.stringify(stable(args.p_snapshot));
-        const existing=state.db.payroll_reviews.find(row=>row.employee_id===args.p_employee_id&&row.month===args.p_month&&row.source_revision===args.p_expected_revision&&row.reason===args.p_reason&&JSON.stringify(stable(row.snapshot))===snapshot);
+        const existing=matchingReview(args,args.p_reason);
         if(existing)return {data:existing.id,error:null};
         const review={id:crypto.randomUUID(),employee_id:args.p_employee_id,month:args.p_month,snapshot:args.p_snapshot,reason:args.p_reason,source_revision:args.p_expected_revision,created_at:new Date().toISOString()};
         state.db.payroll_reviews.push(review);return {data:review.id,error:null};

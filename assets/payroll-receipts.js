@@ -256,7 +256,7 @@
   function buildTableHtml(model){
     model=checkedModel(model);const totals=model.totals;
     if(model.kind!=="service")model={...model,rows:buildReportGroups(model).flatMap(group=>group.rows)};
-    const status=row=>model.kind==='service'?'지급 / Đã trả':"지급 / Đã trả"+(row.isAdvance?"<small>선지급·수시지급 / Tạm trả</small>":"")+(row.payrollStatus==="unfinalized"?"<small>급여 미확정 / Lương chưa chốt</small>":row.isAdvance?"<small>급여 확정 / Lương đã chốt</small>":"");
+    const status=row=>model.kind==='service'?'지급 / Đã trả':"지급 / Đã trả"+(row.isAdvance?"<small>선지급·수시지급 / Tạm trả</small>":"")+(row.payrollStatus==="unfinalized"?"<small>급여 미확정 / Lương chưa chốt</small>":row.isAdvance?"<small>급여 산정 자료 있음 / Có bản tính lương</small>":"");
     function signatureHtml(row){
       if(!array(row.signatures).length)return '<span class="receipt-unsigned">서명 미등록 / Chưa ký</span>';
       return row.signatures.map(signature=>{
@@ -274,7 +274,7 @@
     const label=(ko,vi)=>`${ko}<small lang="vi">${vi}</small>`;
     const sourceMark=source=>source==="finalized"?"*":source==="calculated"?"†":"§";
     const commonDetailIssues=new Set(["현재 월 계산값 · 지급 당시 확정액 아님 / Dự tính hiện tại, chưa chốt khi trả","수기 수당·공제 미확정 / Phụ cấp, khấu trừ thủ công chưa chốt"]);
-    const sourceLegend=[reportGroups.some(group=>group.detail.source==="finalized")?"* 월 확정자료 / Đã chốt tháng":"",reportGroups.some(group=>group.detail.source==="calculated")?"† 현재 계산값·수기 수당/공제 미확정 / Dự tính; phụ cấp/khấu trừ chưa chốt":"",reportGroups.some(group=>group.detail.source==="unavailable")?"§ 급여 미확정·자료 없음 / Chưa chốt, chưa có dữ liệu":"",model.rows.some(row=>row.isAdvance)?"‡ 선지급·수시지급 / Tạm trả":""].filter(Boolean).join(" · ");
+    const sourceLegend=[reportGroups.some(group=>group.detail.source==="finalized")?"* 월 급여 산정 자료 / Bản tính lương tháng":"",reportGroups.some(group=>group.detail.source==="calculated")?"† 현재 계산값·수기 수당/공제 미확정 / Dự tính; phụ cấp/khấu trừ chưa chốt":"",reportGroups.some(group=>group.detail.source==="unavailable")?"§ 급여 미확정·자료 없음 / Chưa chốt, chưa có dữ liệu":"",model.rows.some(row=>row.isAdvance)?"‡ 선지급·수시지급 / Tạm trả":""].filter(Boolean).join(" · ");
     const optionalMoney=value=>value==null?"—":money(value);
     const duration=value=>value==null?"—":`${Math.floor(value/60)}h ${Number((value%60).toFixed(2))}m`;
     const workedDates=detail=>{

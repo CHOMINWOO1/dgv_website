@@ -27,6 +27,30 @@
   const paidForEmployee=(employeeId,month=$("month").value)=>paymentsFor(employeeId,month).filter(payment=>!(state.reversals||[]).some(item=>item.payment_id===payment.id)).reduce((sum,payment)=>sum+Number(payment.amount),0);
   const paidFor = (run) => run ? paidForEmployee(run.employee_id,run.month) : 0;
   const totalFor = (run) => run ? Number(run.total)+(state.adjustments||[]).filter((item)=>item.run_id===run.id).reduce((sum,item)=>sum+Number(item.amount),0) : 0;
+  function payrollSettlementState(total, payments, reversals, attachments) {
+    const reversed = new Set(reversals.map(entry => entry.payment_id));
+    const active = payments.filter(payment => !reversed.has(payment.id));
+    const paid = active.reduce((sum, payment) => sum + Number(payment.amount), 0);
+    const balance = total - paid;
+    const receiptPayment = active.sort((a, b) => {
+      const linked = Number(Boolean(b.run_id)) - Number(Boolean(a.run_id));
+      const dateOrder = a.run_id && b.run_id ? 0 : String(b.paid_on).localeCompare(String(a.paid_on));
+      return linked || dateOrder || String(b.created_at).localeCompare(String(a.created_at)) || b.id.localeCompare(a.id);
+    })[0];
+    const signed = Boolean(receiptPayment && attachments.some(entry =>
+      entry.payment_id === receiptPayment.id && entry.evidence_type === "signature"));
+    const noPaymentDue = !receiptPayment && total === 0;
+    const settled = balance <= 0 && (signed || noPaymentDue);
+    let label;
+    if (noPaymentDue) label = "지급 대상 없음 / Không phát sinh lương";
+    else if (balance > 0) label = paid ? "일부 지급 · 미확정 / Trả một phần, chưa chốt" : "지급 대기 · 미확정 / Chờ trả, chưa chốt";
+    else if (!signed) label = "수령 서명 대기 · 미확정 / Chờ ký nhận, chưa chốt";
+    else label = balance < 0 ? "확정 · 초과 지급 / Đã chốt, trả dư" : "확정 · 지급 완료 / Đã chốt, đã trả đủ";
+    return {paid, balance, settled, label, receiptPayment, signed};
+  }
+  function runSettlement(run) {
+    return payrollSettlementState(totalFor(run), paymentsFor(run.employee_id, run.month), state.reversals || [], state.attachments || []);
+  }
   const hasTerminationWages = row => ['monthly_net','employment_segments'].includes(row.settlementMode)&&row.baseAmount>0&&state.employees.some(employee=>employee.id===row.employee_id&&employee.termination_date?.slice(0,7)===$("month").value);
   const filtered = () => state.summaries.filter((row) => $("employeeFilter").value ? row.employee_id === $("employeeFilter").value : row.active !== false || row.daily.some((day)=>day.checkIn) || runFor(row.employee_id) || paymentsFor(row.employee_id).length || hasTerminationWages(row));
   function notice(message, error = false) { $("notice").textContent = message; $("notice").className = `notice${error ? " error" : ""}`; $("notice").hidden = !message; }
@@ -79,6 +103,8 @@
   }
   function messageOf(error) {
     const message = error?.message || String(error);
+    if (/PAYROLL_SETTLEMENT_(BALANCE_CHANGED|PAYMENT_CHANGED)|PAYROLL_MONTH_ALREADY_FINALIZED/.test(message)) return "급여나 지급 내역이 변경됐습니다. 창을 닫고 새로고침한 뒤 잔액을 다시 확인해 주세요. / Lương hoặc khoản trả đã đổi. Đóng cửa sổ và tải lại để kiểm tra số dư.";
+    if (/PAYROLL_SETTLEMENT_SIGNATURE_REQUIRED|PAYROLL_EVIDENCE_OBJECT_MISMATCH/.test(message)) return "수령 서명을 확인할 수 없습니다. 지급 내역과 서명을 확인해 주세요. / Không xác minh được chữ ký nhận. Vui lòng kiểm tra khoản trả và chữ ký.";
     if(/PAYROLL_CONVERSION_FINALIZED/.test(message))return '이미 확정한 급여에 영향을 주는 전환은 저장할 수 없습니다. / Không đổi loại lao động trong kỳ lương đã chốt.';
     if(/PAYROLL_CONVERSION_(?:LATER_CHANGE|LATER_TERMS|TERMS_CONFLICT|STATE_CHANGED|REQUEST_CONFLICT)/.test(message))return '전환일 또는 급여조건이 기존 기록과 충돌합니다. 새로고침 후 확인해 주세요. / Ngày chuyển hoặc điều kiện lương xung đột; tải lại và kiểm tra.';
     if(/PAYROLL_CONVERSION_NO_PRIOR_PERIOD/.test(message))return '이달 전환 전 근무기간이 없으므로 전환 전 확정급여는 비우거나 0으로 입력해 주세요. / Không có giai đoạn trước chuyển trong tháng; để trống hoặc nhập 0.';
@@ -125,14 +151,18 @@
     $("paymentPreviousMonthMessage").textContent = "";
     delete $("openPreviousPayrollMonth").dataset.month;
   }
-  function showPreviousPayrollError(month) {
+  function showPreviousPayrollError(month, detail) {
     const previousMonth = bounds(month).before.slice(0,7);
-    const message = `${previousMonth} 급여가 아직 정산되지 않았습니다. 이전 급여월을 열어 확정 여부와 남은 지급액을 확인해 주세요. / Lương kỳ ${previousMonth} chưa quyết toán. Mở kỳ trước để kiểm tra trạng thái chốt và số tiền còn lại.`;
+    const needsSignature = String(detail || "").endsWith(":signature_required");
+    const message = needsSignature
+      ? `${previousMonth} 급여에 수령 서명이 필요합니다. 급여대장에서 해당 월의 급여 정산을 열고 서명을 받으세요. / Kỳ ${previousMonth} còn thiếu chữ ký nhận. Mở mục chốt lương của kỳ đó để ký.`
+      : `${previousMonth} 급여가 아직 정산되지 않았습니다. 이전 급여월을 열어 확정 여부와 남은 지급액을 확인해 주세요. / Lương kỳ ${previousMonth} chưa quyết toán. Mở kỳ trước để kiểm tra trạng thái chốt và số tiền còn lại.`;
     if (!$("paymentDialog").open) {
       notice(message, true);
       return;
     }
     $("openPreviousPayrollMonth").dataset.month = previousMonth;
+    $("openPreviousPayrollMonth").hidden = needsSignature;
     $("paymentPreviousMonthError").hidden = false;
     $("paymentPreviousMonthMessage").textContent = message;
   }
@@ -167,7 +197,7 @@
       if (!isCurrent()) return null;
       if (before!==after) continue;
       if (Number.isSafeInteger(paid) && paid>=0 && (!run||Number.isSafeInteger(balance))) {
-        return {employeeId,month,run,paid,balance,status:"ready"};
+        return {employeeId,month,run,paid,balance,revision:after,status:"ready"};
       }
       break;
     }
@@ -188,7 +218,7 @@
     if (!$("paymentDialog").open) return;
     const form=$("paymentForm"), ready=scope?.status==="ready";
     const replaying=ready && uncertainPayments.size>0 && uncertainPayments.has(paymentValues(scope).key);
-    const max=ready && scope.run && !replaying ? Math.max(0,scope.balance) : paymentAmountLimit;
+    const max=ready && (scope.run || scope.settlement) && !replaying ? Math.max(0,scope.balance) : paymentAmountLimit;
     field(form,"amount").max=String(max);
     form.querySelector('button[type="submit"]').disabled=state.busy||paymentSubmitting||!ready||max<=0;
     $("paymentSalaryMonth").disabled=paymentSubmitting;
@@ -199,15 +229,16 @@
     const scope=currentPaymentScope(), status=$("paymentPeriodStatus");
     const ready=scope?.status==="ready";
     // The database applies the advance gate starting with December 2026 payroll.
-    $("paymentAdvanceRule").hidden=!ready||Boolean(scope.run)||scope.month<"2026-12";
+    $("paymentAdvanceRule").hidden=!ready||Boolean(scope.run || scope.settlement)||scope.month<"2026-12";
     $("retryPaymentPeriod").hidden=scope?.status!=="error";
     status.classList.toggle("error",scope?.status==="error");
     if (ready) {
       const paid=`지급 / Đã trả ${money(scope.paid)} VND`;
-      if (!scope.run) status.textContent=`미확정 급여 / Chưa chốt · ${paid}`;
-      else if (scope.balance<0) status.textContent=`확정 급여 / Đã chốt · ${paid} · 초과 지급액 / Đã trả dư ${money(-scope.balance)} VND`;
+      if (scope.settlement) status.textContent=`수령 서명 후 확정 / Chốt sau khi ký nhận · ${paid} · 남은 지급액 / Còn phải trả ${money(scope.balance)} VND`;
+      else if (!scope.run) status.textContent=`미확정 급여 / Chưa chốt · ${paid}`;
+      else if (scope.balance<0) status.textContent=`${paid} · 초과 지급액 / Đã trả dư ${money(-scope.balance)} VND`;
       else if (scope.balance===0) status.textContent=`지급 완료 / Đã trả đủ · ${paid} · 잔액 / Còn lại 0 VND`;
-      else status.textContent=`확정 급여 / Đã chốt · ${paid} · 잔액 / Còn lại ${money(scope.balance)} VND`;
+      else status.textContent=`미확정 급여 / Chưa chốt · ${paid} · 잔액 / Còn lại ${money(scope.balance)} VND`;
     } else if (scope?.status==="error") {
       status.textContent="이 달의 급여와 지급 잔액을 확인하지 못했습니다. 다시 조회해 주세요. / Không tải được lương và số dư kỳ này. Vui lòng thử lại.";
     } else {
@@ -240,40 +271,118 @@
     }
     showPaymentScope();
   }
-  async function openPaymentDialog({employeeId=state.selected,month=$("month").value,finalRunId=null}={}) {
+  function openPaymentDialog({employeeId=state.selected,month=$("month").value,settlementScope=null}={}) {
     const form=$("paymentForm"), monthInput=$("paymentSalaryMonth");
     const employee=state.employees.find(item=>item.id===employeeId);
     if (!employee || $("paymentDialog").open) return false;
-    const generation=++paymentScopeGeneration;
-    let initialScope=null;
-    if (finalRunId) {
-      if (!validPaymentMonth(month)) throw new Error("PAYROLL_PAYMENT_SCOPE_UNAVAILABLE");
-      initialScope=await readPaymentScope(employeeId,month,()=>generation===paymentScopeGeneration);
-      if (!initialScope || generation!==paymentScopeGeneration) return false;
-      if (initialScope.run?.id!==finalRunId) throw new Error("PAYROLL_PAYMENT_SCOPE_UNAVAILABLE");
-      if (initialScope.balance<=0) return false;
-    }
+    paymentScopeGeneration++;
     const paidOn=today();
     form.reset();
     clearPreviousPayrollError();
     form.dataset.employeeId = employee.id;
     monthInput.value=month;
-    monthInput.readOnly=Boolean(finalRunId);
-    $("paymentHeading").textContent=finalRunId ? "잔액 지급 신청서 / Phiếu đề nghị thanh toán số lương còn lại" : "실제 지급 기록 / Ghi nhận thanh toán";
-    $("paymentMonthHelp").hidden=Boolean(finalRunId);
-    $("paymentFinalizedMonthHelp").hidden=!finalRunId;
+    monthInput.readOnly=Boolean(settlementScope);
+    $("paymentHeading").textContent=settlementScope ? "잔액 지급 신청서 / Phiếu đề nghị thanh toán số lương còn lại" : "실제 지급 기록 / Ghi nhận thanh toán";
+    $("paymentMonthHelp").hidden=Boolean(settlementScope);
+    $("paymentFinalizedMonthHelp").hidden=!settlementScope;
+    form.querySelector('button[type="submit"]').textContent=settlementScope ? "수령 서명으로 / Tiếp tục ký nhận" : "지급 기록 후 서명 / Lưu rồi ký";
     field(form,"paid_on").value = paidOn;
     field(form,"paid_on").max = paidOn;
-    if (initialScope) field(form,"amount").value=String(initialScope.balance);
+    field(form,"amount").readOnly=Boolean(settlementScope);
+    if (settlementScope) field(form,"amount").value=String(settlementScope.balance);
     field(form,"method").value = employee.payment_method === "bank" ? "bank" : "cash";
     $("paymentContext").textContent = employee.name;
-    state.paymentRequest = crypto.randomUUID();
+    state.paymentRequest = settlementScope ? settlementRequestId() : crypto.randomUUID();
     uncertainPayments.clear();
-    paymentScope=initialScope;
+    paymentScope=settlementScope;
     openDialog("paymentDialog");
-    if (initialScope) showPaymentScope();
+    if (settlementScope) showPaymentScope();
     else void refreshPaymentScope();
     return true;
+  }
+  function settlementRequestId() {
+    const uuid = crypto.randomUUID();
+    // UUIDv8 names are reserved for uncommitted settlement signatures in Storage.
+    return uuid.slice(0,14) + "8" + uuid.slice(15);
+  }
+  function settlementTerms(employeeId, month, expectedRevision, run, values) {
+    const terms = {
+      p_employee_id:employeeId, p_month:month+"-01", p_expected_revision:expectedRevision,
+      p_existing_run_id:run?.id || null, p_base_amount:null, p_allowances:null, p_deductions:null,
+      p_snapshot:null, p_review_reason:null
+    };
+    if (!values) return terms;
+    const snapshot = DGV_PAYROLL_ADVANCED.reviewSnapshot(values);
+    if (values.manual) {
+      snapshot.originalUnresolved = values.row.unresolved;
+      snapshot.unresolved = 0;
+      snapshot.reviewedBase = {amount:values.baseAmount,reason:values.reviewedReason};
+    }
+    const rounding = values.payRounding?.amount || 0;
+    return {...terms, p_base_amount:values.baseAmount, p_snapshot:snapshot,
+      p_allowances:values.allowances+values.statutoryAmount+values.monthlyExtraAmount+Math.max(0,rounding),
+      p_deductions:values.deductions+Math.max(0,-rounding),
+      p_review_reason:values.note || values.reviewedReason || "근무기록 및 급여 검토 / Đã kiểm tra chấm công và lương"};
+  }
+  async function commitSettlement(args, signature) {
+    try {
+      return await result(db.rpc("payroll_settle_signed",{...args,
+        p_storage_path:signature?.storagePath ?? null, p_signed_name:signature?.signedName ?? null,
+        p_byte_size:signature?.byteSize ?? null, p_acknowledged_at:signature?.acknowledgedAt ?? null}));
+    } catch (error) {
+      // Only a definitive database rejection can discard a staged signature.
+      // A lost response must retain the exact request and PNG for a safe retry.
+      if (error.code === "P0001" && !String(error.message).includes("REQUEST_CONFLICT")) {
+        const rejection = new Error(messageOf(error));
+        rejection.settlementRejected = true;
+        throw rejection;
+      }
+      throw error;
+    }
+  }
+  function openClosingSignature(args, employee, receipt, previouslyPaid) {
+    DGV_PAYROLL_ADVANCED.openSettlementSignature({
+      employee, month:args.p_month.slice(0,7), amount:Number(receipt.amount), paidOn:receipt.paid_on,
+      method:receipt.method, paymentId:args.p_payment_id, requestId:args.p_request_id, previouslyPaid,
+      onSave:signature => commitSettlement(args,signature)
+    });
+  }
+  async function startSettlement(employeeId, month, run, values) {
+    const employee = state.employees.find(item => item.id === employeeId);
+    if (!employee || employee.archived_at) throw new Error("PAYROLL_EMPLOYEE_ARCHIVED");
+    if (values?.coveredRequest) {
+      return finishCoveredSettlement(values.coveredRequest);
+    }
+    const expectedRevision = values?.revision ?? state.revision;
+    if (await revision() !== expectedRevision) throw new Error("PAYROLL_STALE_RELOAD_REQUIRED");
+    const total = run ? totalFor(run) : values.total;
+    const settlement = settlementTerms(employeeId,month,expectedRevision,run,values);
+    const {paid,balance,receiptPayment,signed} = payrollSettlementState(total,paymentsFor(employeeId,month),state.reversals || [],state.attachments || []);
+    if (balance > 0) {
+      $("confirmDialog").close();
+      openPaymentDialog({employeeId,month,settlementScope:{employeeId,month,run,paid,balance,revision:expectedRevision,settlement,status:"ready"}});
+      return;
+    }
+    const args = {...settlement,p_request_id:settlementRequestId(),p_payment_id:receiptPayment?.id || null,
+      p_amount:0,p_paid_on:null,p_method:null,p_reference:null,p_note:null};
+    if (receiptPayment && !signed) {
+      $("confirmDialog").close();
+      openClosingSignature(args,employee,receiptPayment,true);
+      return;
+    }
+    if (values) values.coveredRequest = args;
+    await finishCoveredSettlement(args);
+  }
+  async function finishCoveredSettlement(args) {
+    await commitSettlement(args,null);
+    $("confirmDialog").close();
+    try { await load(); }
+    catch (error) {
+      if (error.message==="AUTH_REQUIRED") throw error;
+      throw new Error("정산을 저장했습니다. 최신 급여대장을 보려면 새로고침하세요. / Đã lưu quyết toán. Tải lại để xem bảng lương mới.");
+    }
+    notice(args.p_payment_id ? "기존 지급액과 수령 서명을 확인해 급여를 확정했습니다. / Đã chốt lương theo khoản đã trả và chữ ký đã lưu."
+      : "급여를 지급 대상 없음으로 정산했습니다. / Đã ghi nhận kỳ không phát sinh lương.");
   }
   async function load() {
     const generation=++loadGeneration;
@@ -389,11 +498,11 @@
       const completedOnly = !run && row.hourlyCompletedShiftEstimate != null;
       const conversionPay = ledgerConversionPay(shown,run ? shown.payRounding : estimatedPayRounding(row));
       const amountLabel = conversionPay
-        ? (run ? "급여월 합계 · 확정 / Tổng tháng đã chốt" : "급여월 합계 · 예상 / Tổng tháng dự kiến")
-        : (run ? "확정 / Đã chốt" : completedOnly ? "완료 근무 예상 / Dự kiến theo ca đã hoàn tất" : "계산 급여 / Lương dự kiến");
+        ? (run ? "산정 급여월 합계 / Tổng lương đã tính" : "급여월 합계 · 예상 / Tổng tháng dự kiến")
+        : (run ? "산정 급여 / Lương đã tính" : completedOnly ? "완료 근무 예상 / Dự kiến theo ca đã hoàn tất" : "계산 급여 / Lương dự kiến");
       const balanceCell=run?money(totalFor(run)-paid):estimate!=null?`${money(estimate-paid)}<span class="muted">예상 잔액 / Còn lại dự kiến</span>`:"—";
       const timeCell=ledgerWorkTime(run?.snapshot?.daily ? shown : row)+(received?`<span class="badge ${row.attendanceUnresolved?"warn":"neutral"}">출퇴근 원본 ${received}건 / ${received} lần chấm công</span>`:"");
-      const status = run ? (paid>totalFor(run)?"초과 지급 / Trả dư":paid === totalFor(run) ? "지급 완료 / Đã trả" : paid ? "일부 지급 / Trả một phần" : "급여 확정 / Đã chốt") : completedOnly?"퇴근 대기 · 미확정 / Chờ giờ ra, chưa chốt":paid?"선지급 · 미확정 / Tạm ứng, chưa chốt":review ? (row.monthlyPendingDays>0&&row.unresolved===1?"월 집계 중 / Đang tổng hợp tháng":"정산 확인 필요 / Cần kiểm tra lương") : reviewed?"검토 완료 / Đã duyệt":"계산 완료 / Đã tính";
+      const status = run ? runSettlement(run).label : completedOnly?"퇴근 대기 · 미확정 / Chờ giờ ra, chưa chốt":paid?"선지급 · 미확정 / Tạm ứng, chưa chốt":review ? (row.monthlyPendingDays>0&&row.unresolved===1?"월 집계 중 / Đang tổng hợp tháng":"정산 확인 필요 / Cần kiểm tra lương") : reviewed?"검토 완료 / Đã duyệt":"계산 완료 / Đã tính";
       return `<tr><td><strong>${esc(row.name)}</strong><span class="muted">ID ${esc(row.device_user_id)}</span></td><td>${timeCell}</td><td>${money(run?totalFor(run):estimate)}<span class="muted">${amountLabel}</span>${conversionPay}</td><td>${money(paid)}</td><td>${balanceCell}</td><td><span class="badge ${!run&&review?"warn":!run?"neutral":""}">${status}</span></td><td><button class="quiet" data-employee="${esc(row.employee_id)}">급여 상세 / Chi tiết</button><button class="quiet" data-staff-id="${esc(row.employee_id)}" data-staff-action="pay">지급·서명 / Trả &amp; ký</button></td></tr>`;
     }).join("") : '<tr><td colspan="7" class="empty">엑셀을 가져오거나 직원을 등록해 주세요.<br />Nhập tệp Excel hoặc thêm nhân viên để bắt đầu.</td></tr>';
   }
@@ -425,7 +534,7 @@
     const run = runFor(row.employee_id), shown = run?.snapshot?.daily ? run.snapshot : row;
     const restDays=payrollRestDays(row,run);
     $("detailTitle").textContent = `${row.name} · ID ${row.device_user_id}`;
-    $("detailSummary").innerHTML = `지각 / Muộn <strong>${hours(shown.lateMinutes)}</strong> · 조퇴 / Về sớm <strong>${hours(shown.earlyMinutes)}</strong> · 추가 / Thêm <strong>${hours(shown.extraMinutes)}</strong><br /><span class="muted">내부 시간 비교 / Đối chiếu nội bộ: ${(shown.balanceMinutes||0)<0?"−":"+"}${hours(shown.balanceMinutes)} · 급여에 자동 반영하지 않음 / Không tự áp dụng vào lương${run?"<br />확정 당시 계산 내역입니다. / Hiển thị bản tính tại thời điểm chốt.":""}</span>`;
+    $("detailSummary").innerHTML = `지각 / Muộn <strong>${hours(shown.lateMinutes)}</strong> · 조퇴 / Về sớm <strong>${hours(shown.earlyMinutes)}</strong> · 추가 / Thêm <strong>${hours(shown.extraMinutes)}</strong><br /><span class="muted">내부 시간 비교 / Đối chiếu nội bộ: ${(shown.balanceMinutes||0)<0?"−":"+"}${hours(shown.balanceMinutes)} · 급여에 자동 반영하지 않음 / Không tự áp dụng vào lương${run?"<br />급여 산정 당시 계산 내역입니다. / Hiển thị bản tính lương đã lưu.":""}</span>`;
     const month = $("month").value, start = new Date(`${month}-01T00:00:00Z`), count = new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
     let calendar = ["일 / CN","월 / T2","화 / T3","수 / T4","목 / T5","금 / T6","토 / T7"].map((day)=>`<div class="weekday">${day}</div>`).join("") + '<span></span>'.repeat(start.getUTCDay());
     for (let day=1;day<=count;day++) {
@@ -445,7 +554,7 @@
     const terms = state.terms.filter((term)=>term.employee_id===row.employee_id).sort((a,b)=>b.effective_from.localeCompare(a.effective_from));
     const partTime=state.employees.find(employee=>employee.id===row.employee_id)?.employment_type==="part_time";
     $("termsList").innerHTML = terms.length ? terms.slice(0,5).map((term)=>`<div class="term-row"><strong>${payLabels[term.pay_type]} · ${money(term.rate)} VND</strong><div class="muted">${esc(term.effective_from)}부터 / Từ${partTime&&term.pay_type==="hourly"?" · 실제 근무시간 기준 / Theo giờ thực làm":" · "+esc(term.shift_start.slice(0,5))+"–"+esc(term.shift_end.slice(0,5))}<br />${partTime?"휴게 자동 차감 없음 / Không tự trừ giờ nghỉ":"휴게 / Nghỉ "+esc(term.break_start.slice(0,5))+"–"+esc(term.break_end.slice(0,5))}</div></div>`).join("") : '<p class="notice error">급여조건을 먼저 등록해 주세요. / Thêm điều kiện lương trước.</p>';
-    if (run) $("reviewArea").innerHTML = `<p><span class="badge">확정 / Đã chốt</span> <strong>${money(totalFor(run))} VND</strong></p><p class="muted">기본급 / Cơ bản ${money(run.base_amount)} + 수당 / Phụ cấp ${money(run.allowances)} − 공제 / Khấu trừ ${money(run.deductions)} + 정정 / Điều chỉnh ${money(totalFor(run)-Number(run.total))}</p>`;
+    if (run) $("reviewArea").innerHTML = `<p><span class="badge">${runSettlement(run).label}</span> <strong>${money(totalFor(run))} VND</strong></p><p class="muted">기본급 / Cơ bản ${money(run.base_amount)} + 수당 / Phụ cấp ${money(run.allowances)} − 공제 / Khấu trừ ${money(run.deductions)} + 정정 / Điều chỉnh ${money(totalFor(run)-Number(run.total))}</p>`;
     else $("reviewArea").innerHTML = `<p class="muted">${esc(row.termsSummary || "")}</p>${row.issues.length?`<ul class="issue-list">${row.issues.map((issue)=>`<li>${esc(issue)}</li>`).join("")}</ul>`:""}<div class="review-grid"><label>추가수당 VND / Phụ cấp<input id="allowances" type="number" min="0" max="1000000000" step="1" value="0" /></label><label>수기 공제 VND / Khấu trừ nhập tay<input id="deductions" type="number" min="0" max="1000000000" step="1" value="0" /></label></div><label>수당·공제 근거 / Căn cứ<textarea id="adjustmentNote" maxlength="500"></textarea></label><div class="review-total">예상 월 급여 총액 / Tổng lương tháng dự kiến <span id="draftTotal">${money(estimatedPay(row))} VND</span></div><button id="finalize" ${row.unresolved||row.baseAmount==null?"disabled":""}>월 급여 총액 확정 / Chốt tổng lương tháng</button>`;
     if (!run && row.attendanceUnresolved === 0 && row.compensationUnresolved > 0) {
       $("reviewArea").insertAdjacentHTML("afterbegin", '<p class="muted">월중 급여 변경·유급휴가 금액을 검토한 뒤 기본급을 직접 입력하세요. / Xác nhận mức lương khi thay đổi giữa tháng hoặc nghỉ có lương.</p><label>검토한 기본급 VND / Lương đã kiểm tra<input id="reviewedBase" type="number" min="0" max="1000000000" step="1" required /></label><label>계산 근거 / Căn cứ tính<textarea id="reviewedBaseReason" maxlength="500" required></textarea></label>');
@@ -455,7 +564,7 @@
     if (run?.snapshot?.adjustmentNote) $("reviewArea").insertAdjacentHTML("beforeend", `<p class="muted">수당·공제 근거 / Căn cứ phụ cấp: ${esc(run.snapshot.adjustmentNote)}</p>`);
     const payments = run ? state.payments.filter((payment)=>payment.run_id===run.id).sort((a,b)=>a.paid_on.localeCompare(b.paid_on)) : [];
     const paymentButton='<button class="quiet" id="addPayment">+ 지급내역 / Thêm thanh toán</button>';
-    $("paymentArea").innerHTML = run ? `<p>확정 / Đã chốt <strong>${money(run.total)}</strong> · 지급 / Đã trả <strong>${money(paidFor(run))}</strong> · 잔액 / Còn lại <strong>${money(Number(run.total)-paidFor(run))} VND</strong></p>${paymentButton}<div class="table-scroll"><table><thead><tr><th>날짜 / Ngày</th><th>방법 / Cách trả</th><th>금액 / Số tiền</th><th>확인·비고 / Ghi chú</th></tr></thead><tbody>${payments.map((payment)=>`<tr><td>${esc(payment.paid_on)}</td><td>${payment.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"}</td><td>${money(payment.amount)}</td><td>${esc(payment.reference||"")}<span class="muted">${esc(payment.note||"")}</span></td></tr>`).join("")||'<tr><td colspan="4">지급내역 없음 / Chưa thanh toán</td></tr>'}</tbody></table></div>` : paymentButton;
+    $("paymentArea").innerHTML = run ? `<p>산정 급여 / Lương đã tính <strong>${money(totalFor(run))}</strong> · 지급 / Đã trả <strong>${money(paidFor(run))}</strong> · 잔액 / Còn lại <strong>${money(totalFor(run)-paidFor(run))} VND</strong></p>${paymentButton}<div class="table-scroll"><table><thead><tr><th>날짜 / Ngày</th><th>방법 / Cách trả</th><th>금액 / Số tiền</th><th>확인·비고 / Ghi chú</th></tr></thead><tbody>${payments.map((payment)=>`<tr><td>${esc(payment.paid_on)}</td><td>${payment.method==="cash"?"현금 / Tiền mặt":"이체 / Chuyển khoản"}</td><td>${money(payment.amount)}</td><td>${esc(payment.reference||"")}<span class="muted">${esc(payment.note||"")}</span></td></tr>`).join("")||'<tr><td colspan="4">지급내역 없음 / Chưa thanh toán</td></tr>'}</tbody></table></div>` : paymentButton;
     window.DGV_PAYROLL_ADVANCED?.renderDetail(row,run);
     window.DGV_PAYROLL_WORKSPACE?.renderDetail(row,run);
     window.DGV_PAYROLL_CONVERSIONS?.renderDetail(row,run);
@@ -561,12 +670,12 @@
     if(window.DGV_PAYROLL_ADVANCED)return DGV_PAYROLL_ADVANCED.exportWorkbook("ledger");
     const visible=filtered();
     const numeric=(value)=>value==null?"":Number(value);
-    const ledger=visible.map((row)=>{const run=runFor(row.employee_id);return [row.device_user_id,row.name,run?"Đã chốt / 확정":"Dự kiến / 예상",numeric(run?.base_amount??row.baseAmount),numeric(run?.allowances),numeric(run?.deductions),numeric(run?.total),paidFor(run),run?Number(run.total)-paidFor(run):"",run?.snapshot?.minutes??row.minutes,run?.snapshot?.workedDays??row.workedDays,run?0:row.unresolved];});
+    const ledger=visible.map((row)=>{const run=runFor(row.employee_id);return [row.device_user_id,row.name,run?runSettlement(run).label:"Dự kiến / 예상",numeric(run?.base_amount??row.baseAmount),numeric(run?.allowances),numeric(run?.deductions),numeric(run?totalFor(run):null),paidForEmployee(row.employee_id),run?totalFor(run)-paidFor(run):"",run?.snapshot?.minutes??row.minutes,run?.snapshot?.workedDays??row.workedDays,run?0:row.unresolved];});
     const attendance=visible.flatMap((row)=>(runFor(row.employee_id)?.snapshot?.daily||row.daily).map((day)=>[row.device_user_id,row.name,day.date,day.checkIn||"",day.checkOut||"",day.minutes,day.lateMinutes,day.earlyMinutes,day.extraMinutes,day.issues.join("; ")]));
     const visibleRuns=state.runs.filter((run)=>visible.some((row)=>row.employee_id===run.employee_id));
     const payments=state.payments.filter((payment)=>visibleRuns.some((run)=>run.id===payment.run_id)).map((payment)=>{const run=visibleRuns.find((item)=>item.id===payment.run_id),row=visible.find((item)=>item.employee_id===run.employee_id);return[row.name,payment.paid_on,payment.method,payment.amount,payment.reference||"",payment.note||""];});
     const sheets=[
-      {name:"Bảng lương",columnWidths:[14,24,22,22,22,22,22,22,22,22,22,24],freezeRows:2,rows:[["HANA · Bảng lương / 급여대장",$("month").value],["ID","Nhân viên / 직원","Trạng thái / 상태","Cơ bản / 기본급","Phụ cấp / 수당","Khấu trừ / 공제","Đã chốt / 확정액","Đã trả / 지급액","Còn lại / 미지급","Phút làm / 근무분","Ngày làm / 근무일","Cần kiểm tra / 검토"],...ledger]},
+      {name:"Bảng lương",columnWidths:[14,24,22,22,22,22,22,22,22,22,22,24],freezeRows:2,rows:[["HANA · Bảng lương / 급여대장",$("month").value],["ID","Nhân viên / 직원","Trạng thái / 상태","Cơ bản / 기본급","Phụ cấp / 수당","Khấu trừ / 공제","Tổng lương đã tính / 산정액","Đã trả / 지급액","Còn lại / 미지급","Phút làm / 근무분","Ngày làm / 근무일","Cần kiểm tra / 검토"],...ledger]},
       {name:"Chấm công",columnWidths:[14,24,16,24,24,22,22,22,22,60],freezeRows:1,rows:[["ID","Nhân viên / 직원","Ngày / 날짜","Vào / 출근","Ra / 퇴근","Phút làm / 근무분","Muộn / 지각분","Về sớm / 조퇴분","Thêm / 추가분","Kiểm tra / 확인"],...attendance]},
       {name:"Thanh toán",columnWidths:[24,22,22,20,36,50],freezeRows:1,rows:[["Nhân viên / 직원","Ngày trả / 지급일","Phương thức / 방법","VND","Tham chiếu / 확인","Ghi chú / 비고"],...payments]}
     ];
@@ -607,8 +716,7 @@
     if (button.id === "paySettlementBalance") task(async () => {
       const run = runFor(state.selected);
       if (!run) return;
-      const opened = await openPaymentDialog({employeeId:run.employee_id, month:run.month.slice(0,7), finalRunId:run.id});
-      if (!opened) { await load(); notice("남은 지급액이 0동입니다. / Số tiền còn phải trả là 0 VND."); }
+      await startSettlement(run.employee_id,run.month.slice(0,7),run,null);
     });
     if(button.id==="addPayment")void openPaymentDialog();
   });
@@ -665,23 +773,8 @@
   $("confirmForm").addEventListener("submit",(event)=>{event.preventDefault();task(async()=>{
     checkCalculationDate();
     const values=state.confirmation;if(!values)throw new Error("검토 내용을 다시 확인해 주세요. / Vui lòng kiểm tra lại.");
-    const snapshot=window.DGV_PAYROLL_ADVANCED?.reviewSnapshot(values)||{...values.row,...(values.payRounding?{payRounding:values.payRounding}:{}),adjustmentNote:values.note,calculationVersion:2};
-    if(values.manual){snapshot.originalUnresolved=values.row.unresolved;snapshot.unresolved=0;snapshot.reviewedBase={amount:values.baseAmount,reason:values.reviewedReason};}
-    if(window.DGV_PAYROLL_ADVANCED)await DGV_PAYROLL_ADVANCED.recordReview(values,snapshot);
-    const rounding=values.payRounding?.amount ?? 0;
-    const runId = await result(db.rpc("payroll_finalize",{p_employee_id:values.row.employee_id,p_month:values.month+"-01",p_base_amount:values.baseAmount,p_allowances:values.allowances+values.statutoryAmount+values.monthlyExtraAmount+Math.max(0,rounding),p_deductions:values.deductions+Math.max(0,-rounding),p_snapshot:snapshot,p_expected_revision:values.revision}));
+    await startSettlement(values.row.employee_id,values.month,null,values);
     state.confirmation = null;
-    $("confirmDialog").close();
-    try {
-      await load();
-      const opened = await openPaymentDialog({employeeId:values.row.employee_id, month:values.month, finalRunId:runId});
-      notice(opened
-        ? "급여를 확정했습니다. 잔액을 지급한 후 지급 기록과 수령 서명을 저장하세요. / Đã chốt lương. Sau khi trả số còn lại, ghi thanh toán và lấy chữ ký."
-        : "급여를 확정했습니다. 남은 지급액은 0동입니다. / Đã chốt lương. Số tiền còn phải trả là 0 VND.");
-    } catch (error) {
-      if (error.message === "AUTH_REQUIRED") throw error;
-      throw new Error("급여를 확정했습니다. 잔액 조회에 실패했습니다. 새로고침 후 급여 정산에서 ‘잔액 지급 및 서명’을 선택하세요. / Đã chốt lương. Hãy tải lại và chọn trả số còn lại trong mục chốt lương.");
-    }
   });});
   $("openPreviousPayrollMonth").addEventListener("click",()=>{
     const month = $("openPreviousPayrollMonth").dataset.month;
@@ -705,6 +798,7 @@
     if (state.busy || paymentSubmitting || scope?.status!=="ready") return;
     const {args,key}=paymentValues(scope);
     const replay=uncertainPayments.get(key);
+    if (scope.settlement && args.p_amount !== scope.balance) return;
     if (!replay && scope.run && (scope.balance<=0 || args.p_amount>scope.balance)) return;
     const employee=state.employees.find(item=>item.id===scope.employeeId);
     if (!employee) return;
@@ -717,6 +811,14 @@
         clearPreviousPayrollError();
         $("paymentForm").querySelector(".dialog-error")?.remove();
         if (!Number.isSafeInteger(args.p_amount)||args.p_amount<=0) throw new Error("지급액을 확인해 주세요. / Kiểm tra số tiền.");
+        if (!replay && (scope.settlement || (run && args.p_amount === scope.balance))) {
+          const settlement = scope.settlement || settlementTerms(scope.employeeId,scope.month,scope.revision,run,null);
+          const requestId = scope.settlement ? state.paymentRequest : settlementRequestId();
+          const closing = {...settlement,...args,p_request_id:requestId,p_payment_id:requestId};
+          $("paymentDialog").close();
+          openClosingSignature(closing,employee,{amount:args.p_amount,paid_on:args.p_paid_on,method:args.p_method},false);
+          return;
+        }
         let paymentId;
         try {
           paymentId=await result(run?db.rpc("payroll_pay",{...args,p_run_id:run.id}):db.rpc("payroll_pay_advance",{...args,p_employee_id:employee.id,p_payroll_month:payrollMonth}));
@@ -724,7 +826,7 @@
           const failure=`${error?.code||""} ${error?.message||""}`;
           if (!run && failure.includes("PAYROLL_PREVIOUS_MONTH_UNSETTLED")) {
             uncertainPayments.delete(key);
-            showPreviousPayrollError(scope.month);
+            showPreviousPayrollError(scope.month,error.details);
             return;
           }
           if (/PAYROLL_MONTH_ALREADY_FINALIZED|PAYROLL_OVERPAYMENT_OR_INVALID_AMOUNT/.test(failure)) {
@@ -758,7 +860,7 @@
   setInterval(checkForUpdates,30000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkForUpdates();});
   window.addEventListener("focus",()=>void checkForUpdates());
-  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,payrollRestDays,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,estimatedPay,estimatedPayRounding,paymentMatches,paymentsFor,paidForEmployee};
+  window.DGV_PAYROLL_APP={state,db,$,esc,money,hours,today,rows,result,task,load,render,renderLedger,renderDetail,payrollRestDays,selected,runFor,paidFor,totalFor,openDialog,field,bounds,notice,draft,payrollSettlementState,runSettlement,estimatedPay,estimatedPayRounding,paymentMatches,paymentsFor,paidForEmployee};
   const startPayroll=async()=>{try{await QRStaff.requireLogin({roles:["admin"],preferredRole:"admin"});await DGV.requireAuth({roles:["admin"]});$("payrollApp").hidden=false;await task(load);}catch(error){$("pageError").textContent=messageOf(error);$("pageError").hidden=false;}};
   // Register advanced UI/report modules before even a cached session can load
   // the ledger; otherwise fast responses can skip their data and rendering.
