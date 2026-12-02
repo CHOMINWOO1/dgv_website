@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -133,6 +133,7 @@ try {
   await page.locator('#confirmForm input[type="checkbox"]').check();
   await page.locator('#confirmForm button[type="submit"]').click();
   await page.locator("#confirmDialog").waitFor({state:"hidden"});
+  await closePayrollPaymentDialog(page);
   await openPayrollView(page,"payments");
   await page.locator("#addPayment").waitFor();
   for(const [amount,method] of [[100000,"cash"],[150000,"bank"]]) {
@@ -201,6 +202,7 @@ try {
   await page.locator('#confirmForm input[type="checkbox"]').check();
   await page.locator('#confirmForm button[type="submit"]').click();
   await page.locator("#confirmDialog").waitFor({state:"hidden"});
+  await closePayrollPaymentDialog(page);
   await page.waitForFunction(()=>!document.getElementById("workspace").disabled);
   const reviewed=await page.evaluate(employeeB=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===employeeB),employeeB);
   assert.equal(reviewed.base_amount,7500000);
@@ -235,8 +237,9 @@ try {
   assert.equal(await page.locator("#ledgerBody [data-employee]").count(),1);
   assert.equal(await page.locator("#ledgerBody [data-employee]").getAttribute("data-employee"),employeeA);
   assert.match(await page.locator("#ledgerBody").innerText(),/250[.,]000/);
-  assert.match(await page.locator("#ledgerBody").innerText(),/0h 0m/,"ledger attendance reflects the currently available records");
-  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===id).snapshot.minutes,employeeA),960,"finalized payroll keeps its original sixteen-hour snapshot separately");
+  assert.match(await page.locator("#ledgerBody").innerText(),/16h 0m/,"the finalized ledger shows the captured attendance");
+  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_runs.find(run=>run.employee_id===id).snapshot.minutes,employeeA),960,"finalized payroll keeps its original sixteen-hour snapshot");
+  assert.equal(await page.evaluate(id=>DGV_PAYROLL_APP.state.summaries.find(row=>row.employee_id===id).minutes,employeeA),0,"live attendance still reflects the removed records");
   await page.evaluate(originalDb=>{__payrollTest.db=structuredClone(originalDb);},originalDb);
   await page.locator("#refresh").click();
   await page.waitForFunction(()=>!document.getElementById("workspace").disabled);

@@ -73,8 +73,8 @@ try{
   // Salary finalization and actual payment remain explicit administrator actions.
   await openPayrollView(page,"ledger");
   await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
-  await openPayrollView(page,"payments");
-  await page.locator("#addPayment").click();await field("paymentForm","amount").fill("400");await field("paymentForm","paid_on").fill("2026-10-29");await submit("paymentForm");
+  await page.locator("#paymentDialog").waitFor({state:"visible"});
+  await field("paymentForm","amount").fill("400");await field("paymentForm","paid_on").fill("2026-10-29");await submit("paymentForm");
   await page.locator("#evidenceDialog").waitFor({state:"visible"});await field("evidenceForm","signed_name").fill("DEMO · Hourly B");await page.locator("#signatureCanvas").scrollIntoViewIfNeeded();const box=await page.locator("#signatureCanvas").boundingBox();
   await page.mouse.move(box.x+20,box.y+50);await page.mouse.down();await page.mouse.move(box.x+110,box.y+20,{steps:8});await page.mouse.move(box.x+180,box.y+70,{steps:8});await page.mouse.up();await field("evidenceForm","acknowledged").check();await submit("evidenceForm");
   const frozen=await page.evaluate(()=>structuredClone({runs:__payrollTest.db.payroll_runs,payments:__payrollTest.db.payroll_payments,attachments:__payrollTest.db.payroll_attachments,objects:__payrollTest.storageObjects,dayWrites:__payrollTest.db.payroll_days}));
@@ -96,7 +96,7 @@ try{
   const currentDay=page.locator("#dailyBody tr").filter({hasText:"2026-10-29"});assert.equal(await currentDay.count(),1);assert.match(await currentDay.innerText(),/15:00/);assert.match(await currentDay.innerText(),/15:02/);assert.match(await currentDay.innerText(),/0h 2m/);
   assert.match(await page.locator('[data-testid="auto-attendance-minutes"]').innerText(),/0h 4m/);assert.match(await page.locator("#autoAttendanceSummary").innerText(),/확정 급여.*유지/);
   await openPayrollView(page,"ledger");
-  assert.match(await page.locator("#ledgerBody tr td").nth(1).innerText(),/0h 4m/,"the ledger also shows current automatic attendance after payroll was finalized");assert.match(await page.locator("#ledgerBody tr td").nth(2).innerText(),/1[.,]000/,"the current attendance display does not recalculate the finalized wage");
+  assert.match(await page.locator("#ledgerBody tr td").nth(1).innerText(),/0h 2m/,"the finalized ledger keeps the confirmed attendance snapshot");assert.match(await page.locator("#ledgerBody tr td").nth(2).innerText(),/1[.,]000/,"the current attendance display does not recalculate the finalized wage");
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_days.length),0);assert.equal(await page.evaluate(()=>__payrollTest.rpcs.filter(call=>call.name==="payroll_finalize").length),1);assert.equal(await page.evaluate(()=>__payrollTest.rpcs.filter(call=>call.name==="payroll_pay").length),1);
   assert.deepEqual(errors,[]);
   console.log("Automatic attendance browser passed: sub-five-minute pairs, seconds carry, completed work beside an open arrival, missing-rate time recognition, optional correction only, poll-driven completion and frozen salary/payment/signature preservation.");

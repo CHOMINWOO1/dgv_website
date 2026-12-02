@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {installMock} from './helpers/payroll-browser-mock.mjs';
-import {openPayrollView} from './helpers/payroll-navigation.mjs';
+import {closePayrollPaymentDialog,openPayrollView} from './helpers/payroll-navigation.mjs';
 
 // All URLs, including this synthetic HTTPS origin, are fulfilled from local
 // source or fixtures. No local server, external network or live DB is used.
@@ -87,6 +87,7 @@ try{
  // Finalize through the actual application. The old runless advance remains
  // untouched; linked payments fetched by two query routes must count only once.
  await select(ids.monthly);await page.locator('#finalize').click();await page.locator('#confirmForm input[type=checkbox]').check();await submit('confirmForm');
+ await closePayrollPaymentDialog(page);
  const run=await page.evaluate(id=>structuredClone(__payrollTest.db.payroll_runs.find(r=>r.employee_id===id)),ids.monthly);
  assert.equal(run.total,expected);assert.equal(run.snapshot.monthlyProration.terminationDate,'2026-10-15');
  await page.evaluate(({id,runId})=>{__payrollTest.db.payroll_payments.push({id:'exit-linked-after-final',run_id:runId,employee_id:id,payroll_month:'2026-10-01',amount:500000,paid_on:'2026-10-20',method:'bank',reference:'SYNTHETIC',created_at:'2026-10-20T00:00:00Z'});__payrollTest.db.payroll_revision[0].version++;},{id:ids.monthly,runId:run.id});await refresh();

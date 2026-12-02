@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -101,6 +101,7 @@ try{
 
   // Finalization credits the existing advance rows without rebinding or copying.
   await page.locator("#employeeFilter").selectOption(employee);await openPayrollView(page,"ledger");await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
+  await closePayrollPaymentDialog(page);
   const run=await page.evaluate(id=>structuredClone(__payrollTest.db.payroll_runs.find(r=>r.employee_id===id)),employee);assert.equal(run.total,7000000);
   await moneySummary(150000,6850000);assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_payments.find(p=>p.id===id).run_id,first.id),null);
   await comparison("2026-09",1,7000000,150000,6850000);
@@ -115,7 +116,10 @@ try{
   await comparison("2026-09",1,7000000,200000,6800000);
   assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_attachments.some(a=>a.payment_id===id),first.id),true,"cancelled advance keeps its original signature audit evidence");
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_payments.length),4);
-  await page.locator("#addPayment").click();assert.equal(await field("paymentForm","amount").getAttribute("max"),"6800000","regular payout cap credits active advances and reversals once");await page.locator("#paymentForm [data-close]").click();
+  await page.locator("#addPayment").click();
+  await page.waitForFunction(()=>document.querySelector('#paymentForm input[name="amount"]').max==="6800000");
+  assert.equal(await field("paymentForm","amount").getAttribute("max"),"6800000","regular payout cap credits active advances and reversals once");
+  await page.locator("#paymentForm [data-close]").click();
   if(process.env.PAYROLL_SCREENSHOTS){await mkdir(process.env.PAYROLL_SCREENSHOTS,{recursive:true});await page.evaluate(()=>{const label=document.createElement("p");label.className="notice";label.textContent="합성 데이터 · 선지급/수시 지급 검증 / DEMO";document.getElementById("paymentArea").prepend(label);});await page.locator("#paymentArea").screenshot({path:path.join(process.env.PAYROLL_SCREENSHOTS,"payroll-advance-payments.png")});}
 
   // A valid final salary may be lower than a recorded advance. Preserve both
@@ -130,10 +134,23 @@ try{
   },excessEmployee);await refresh();await page.locator("#employeeFilter").selectOption(excessEmployee);
   await openPayment(300000,"2026-09-15","DEMO · Previously agreed advance");await submit("paymentForm");await closeSignature();
   await openPayrollView(page,"ledger");await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
+  assert.equal(await page.locator("#paymentDialog").isVisible(),false,"overpaid finalization does not open another payment");
   await openPayrollView(page,"payments");
   assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_runs.find(r=>r.employee_id===id).total,excessEmployee),240000);
   assert.match(await page.locator('[data-testid="payment-paid"]').innerText(),/300[.,]000/);assert.match(await page.locator('[data-testid="payment-remaining"]').innerText(),/60[.,]000/);
-  assert.match(await page.locator("#paymentArea").innerText(),/초과|vượt/i);assert.equal(await page.locator("#addPayment").isDisabled(),true);
+  assert.match(await page.locator("#paymentArea").innerText(),/초과|vượt/i);
+  await page.locator("#addPayment").click();
+  const salaryMonth=page.locator("#paymentSalaryMonth"),paymentSubmit=page.locator('#paymentForm button[type="submit"]');
+  assert.equal(await salaryMonth.inputValue(),"2026-09");
+  await page.waitForFunction(()=>document.querySelector('#paymentForm input[name="amount"]').max==="0");
+  assert.equal(await paymentSubmit.isDisabled(),true,"the overpaid month cannot receive another payment");
+  const paidDate=await field("paymentForm","paid_on").inputValue();
+  await salaryMonth.fill("2026-10");
+  await page.waitForFunction(()=>!document.querySelector('#paymentForm button[type="submit"]').disabled);
+  assert.equal(await salaryMonth.inputValue(),"2026-10","the dialog allows another salary month");
+  assert.equal(await page.locator("#month").inputValue(),"2026-09","choosing a payment month leaves the viewed month unchanged");
+  assert.equal(await field("paymentForm","paid_on").inputValue(),paidDate,"changing the salary month leaves the actual payment date unchanged");
+  await page.locator("#paymentForm [data-close]").click();
   await page.locator("#month").fill("2026-10");await page.locator("#month").dispatchEvent("change");await idle();
   await moneySummary(0,null);assert.equal(await page.locator("#paymentArea .payment-card").count(),0,"September overpayment does not become an October payment or automatic deduction");
   await comparison("2026-09",2,7240000,500000,6740000);

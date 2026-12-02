@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -43,13 +43,12 @@ try{
   await field("employeeForm","hire_date").fill("2026-06-01");
   await field("employeeForm","payment_method").selectOption("mixed");
   await submit("employeeForm");
+  assert.match(await page.locator("#employeeDialog .dialog-error").innerText(),/근무형태.*전환/,"existing employment type requires the conversion workflow");
+  await field("employeeForm","employment_type").selectOption("full_time");
+  await submit("employeeForm");
   const savedEmployee=await page.evaluate(id=>__payrollTest.db.payroll_employees.find(e=>e.id===id),employee);
-  assert.equal(savedEmployee.employment_type,"part_time");assert.equal(savedEmployee.phone,"090-TEST-0001");assert.equal(savedEmployee.payment_method,"mixed");
-  // The dedicated part-time suite verifies no-break actual-hour wages. Keep
-  // this fixture full-time for its scheduled-break/overtime approval checks.
-  await page.locator("#editEmployee").click();await page.locator("#employeeDialog").waitFor({state:"visible"});
-  await field("employeeForm","employment_type").selectOption("full_time");await submit("employeeForm");
-  assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_employees.find(e=>e.id===id).employment_type,employee),"full_time");
+  assert.equal(savedEmployee.employment_type,"full_time");assert.equal(savedEmployee.phone,"090-TEST-0001");assert.equal(savedEmployee.payment_method,"mixed");
+  assert.equal(await page.evaluate(id=>__payrollTest.sensitive[id].national_id,employee),"001111111111","the required identity keeps its leading zeros");
 
   await page.locator("#sensitiveInfo").click();await page.locator("#sensitiveDialog").waitFor({state:"visible"});
   await field("sensitiveForm","bank_account").fill("SYNTHETIC-PRIVATE-ACCOUNT");
@@ -79,6 +78,7 @@ try{
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_reviews.length),2,"changed review content keeps a new audit record");
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_revision[0].version),reviewedRevision,"reviews alone do not advance data revision");
   await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
+  await closePayrollPaymentDialog(page);
   const originalRun=await page.evaluate(()=>structuredClone(__payrollTest.db.payroll_runs[0]));assert.equal(originalRun.total,240000);
   assert.equal(await page.evaluate(()=>__payrollTest.db.payroll_reviews.length),2,"finalize reuses the identical review without suppressing changed reviews");
   await openPayrollView(page,"employees");
@@ -226,6 +226,7 @@ try{
       assert.equal(await page.evaluate(id=>__payrollTest.db.payroll_reviews.filter(r=>r.employee_id===id).length,employeeId),2,"exact monetary review retry does not duplicate");
     }
     await page.locator("#finalize").click();await page.locator('#confirmForm input[type="checkbox"]').check();await submit("confirmForm");
+    await closePayrollPaymentDialog(page);
     const run=await page.evaluate(id=>__payrollTest.db.payroll_runs.find(r=>r.employee_id===id),employeeId);
     assert.equal(run.allowances,finalAllowance);assert.equal(run.total,240000+finalAllowance);
     assert.equal(run.snapshot.reviewedAmounts.allowances,finalAllowance);assert.equal(run.snapshot.reviewedAmounts.total,run.total);

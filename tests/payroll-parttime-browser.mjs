@@ -1,5 +1,5 @@
 import { installMock } from "./helpers/payroll-browser-mock.mjs";
-import { openPayrollView } from "./helpers/payroll-navigation.mjs";
+import { closePayrollPaymentDialog, openPayrollView } from "./helpers/payroll-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -205,6 +205,7 @@ try {
   await page.locator("#finalize").click();
   await page.locator('#confirmForm input[type="checkbox"]').check();
   await submit("confirmForm");
+  await closePayrollPaymentDialog(page);
   const frozen = await page.evaluate(id => structuredClone(__payrollTest.db.payroll_runs.find(run => run.employee_id === id)), parttime);
   assert.equal(frozen.total, 220000);
   assert.equal(frozen.snapshot.settlementMode, "hourly_actual");

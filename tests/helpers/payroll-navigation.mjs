@@ -17,3 +17,10 @@ export async function openPayrollView(page, view) {
   }
   assert.equal(new URL(page.url()).hash, `#${view}`);
 }
+
+export async function closePayrollPaymentDialog(page) {
+  const dialog = page.locator("#paymentDialog");
+  await dialog.waitFor({ state: "visible" });
+  await dialog.locator('[data-close]').click();
+  await dialog.waitFor({ state: "hidden" });
+}

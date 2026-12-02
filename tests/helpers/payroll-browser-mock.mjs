@@ -11,6 +11,26 @@ export function installMock(initialRole) {
       payroll_rule_versions:[],payroll_reviews:[],payroll_run_adjustments:[],payroll_payment_reversals:[],payroll_attachments:[]
     }
   };
+  function boundPayments() {
+    return state.db.payroll_payments.map(payment => {
+      const run = state.db.payroll_runs.find(row => row.id === payment.run_id);
+      return { ...payment, employee_id: payment.employee_id ?? run?.employee_id,
+        payroll_month: payment.payroll_month ?? run?.month };
+    });
+  }
+  function runBalances() {
+    const payments = boundPayments();
+    const reversed = new Set(state.db.payroll_payment_reversals.map(row => row.payment_id));
+    return state.db.payroll_runs.map(run => {
+      const adjustment = state.db.payroll_run_adjustments.filter(row => row.run_id === run.id)
+        .reduce((sum, row) => sum + Number(row.amount), 0);
+      const paid = payments.filter(row => row.employee_id === run.employee_id && row.payroll_month === run.month && !reversed.has(row.id))
+        .reduce((sum, row) => sum + Number(row.amount), 0);
+      const total = Number(run.total) + adjustment;
+      return {run_id: run.id, employee_id: run.employee_id, month: run.month, original_total: Number(run.total),
+        adjustment_total: adjustment, total, paid, balance: total - paid};
+    });
+  }
   class Query {
     constructor(table) { this.table=table; this.filters=[]; this.offset=0; this.end=Infinity; this.operation="select"; this.singleRow=false; }
     select() { return this; }
@@ -48,7 +68,8 @@ export function installMock(initialRole) {
         }
         // Existing fixtures predate the migration's employee/month backfill.
         // Resolve those legacy run-bound rows as PostgreSQL now stores them.
-        const readable=this.table==="payroll_payments"?source.map(row=>{const run=state.db.payroll_runs.find(run=>run.id===row.run_id);return {...row,employee_id:row.employee_id??run?.employee_id,payroll_month:row.payroll_month??run?.month};}):source;
+        const readable = this.table === "payroll_payments" ? boundPayments()
+          : this.table === "payroll_run_balances" ? runBalances() : source;
         const data=readable.filter(row=>this.filters.every(filter=>filter(row))).slice(this.offset,this.end+1);
         resolve({data:this.singleRow?(data[0]||null):structuredClone(data),error:null});
       } catch(error) { reject(error); }
