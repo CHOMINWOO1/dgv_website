@@ -151,6 +151,22 @@ const finalAdvance=receipts.buildModel({...advanceInput,runs:[input.runs[0]]}).r
 assert.equal(finalAdvance.payrollStatus,"finalized");assert.equal(finalAdvance.name,"Historical A");assert.equal(finalAdvance.deviceUserId,"0001");assert.equal(finalAdvance.isAdvance,true);
 assert.equal(finalAdvance.runId,null,"finalization never pretends to rewrite the original payment link");assert.equal(finalAdvance.matchedRunId,"previous");
 assert.equal(finalAdvance.signatures[0].imageDataUrl,imageA,"finalizing cannot replace the signature association");
+const correctionInput={...advanceInput,runs:[input.runs[0]],payments:[
+  {...advancePayment,original_payroll_month:"2026-01-01"},
+  ...advanceInput.payments.filter(payment=>payment.id!==advancePayment.id)
+]};
+const corrected=receipts.buildModel(correctionInput);
+const correctedPayment=corrected.rows.find(row=>row.paymentId===advancePayment.id);
+assert.equal(correctedPayment.month,"2025-12","the corrected month controls the settlement");
+assert.equal(correctedPayment.originalPayrollMonth,"2026-01","retain the month originally shown when signing");
+assert.equal(correctedPayment.paidOn,advancePayment.paid_on);
+assert.equal(correctedPayment.signatures[0].imageDataUrl,imageA);
+assert.equal(corrected.totals.activeTotal,receipts.buildModel(advanceInput).totals.activeTotal);
+for(const html of [receipts.buildTableHtml(corrected),receipts.buildPrintHtml(corrected)]){
+  assert.equal((html.match(/data-receipt-field="original-payroll-month"/g)||[]).length,1);
+  assert.match(html,/정정 전 급여월 \/ Kỳ lương trước khi sửa 2026-01/);
+}
+assert.doesNotMatch(receipts.buildPrintHtml(advanceInput),/data-receipt-field="original-payroll-month"/);
 const advanceIdentities=[{employee_id:"a",national_id:"001-234-567"},{employee_id:"b",national_id:"000-555-666"}];
 for(const runs of [[],[input.runs[0]]]){
   const identifiedAdvance=receipts.buildModel({...advanceInput,runs,identities:advanceIdentities});
