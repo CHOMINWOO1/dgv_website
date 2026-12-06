@@ -237,7 +237,7 @@
     }
     byId("hotelCount").textContent = hotels.length + "개 / khách sạn";
     const visibleReservations = HotelReport.filterRows(reservations, appliedPeriod);
-    const body = renderRows("hotelRows", visibleReservations, "조회 조건에 해당하는 예약이 없습니다. / Không có đặt phòng theo điều kiện đã chọn.", 21);
+    const body = renderRows("hotelRows", visibleReservations, "조회 조건에 해당하는 예약이 없습니다. / Không có đặt phòng theo điều kiện đã chọn.", 22);
     codRows = [];
     const today = vietnamDate();
     for (const reservation of visibleReservations) {
@@ -254,12 +254,13 @@
         moneyText(reservation.purchase_amount), moneyText(reservation.sale_amount),
         optionalMoney(reservation.deposit_amount), optionalMoney(reservation.balance_amount),
         reservation.deposit_amount == null && reservation.balance_amount == null ? "—" : moneyText(Number(reservation.deposit_amount || 0) + Number(reservation.balance_amount || 0)),
-        reservation.booking_reference || "—", reservation.note || "", HotelReport.statusLabel(reservation)];
+        reservation.booking_reference || "—", reservation.agency_booking_code || "—", reservation.note || "", HotelReport.statusLabel(reservation)];
       for (const value of values) row.insertCell().textContent = value;
       row.cells[4].className = "hotel-guests";
       row.cells[3].className = "hotel-guests";
       row.cells[17].className = "hotel-guests";
-      row.cells[18].className = "hotel-guests";
+      row.cells[18].className = "hotel-guests reservation-agency-code";
+      row.cells[19].className = "hotel-guests";
       const codCell = row.insertCell(2);
       codCell.className = "reservation-cod";
       const codRow = { row, reservation, cell: codCell };
@@ -316,6 +317,7 @@
     const info = card("예약 정보 / Thông tin đặt phòng");
     detail(info, "호텔 / Khách sạn", record.hotel_name);
     detail(info, "호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn", record.booking_reference);
+    detail(info, "여행사 예약코드 / Mã đặt chỗ của công ty lữ hành", record.agency_booking_code).id = "hotelDetailAgencyCode";
     detail(info, "상태 / Trạng thái", HotelReport.statusLabel(record));
     detail(info, "체크인 / Nhận phòng", record.check_in);
     const cod = detail(info, "예약 마감 (COD) / Hạn chót đặt phòng", null);
@@ -842,6 +844,7 @@
     const data = Object.fromEntries(new FormData(form));
     data.guest_names = data.guest_names.trim();
     data.booking_reference = String(data.booking_reference ?? "").trim() || null;
+    data.agency_booking_code = String(data.agency_booking_code ?? "").trim() || null;
     data.cut_off_days = codDays(data.cut_off_days);
     if (data.cut_off_days !== null && !validCodDays(data.cut_off_days)) {
       throw new Error("COD는 0 이상의 정수로 입력해 주세요. / Nhập COD là số nguyên không âm.");

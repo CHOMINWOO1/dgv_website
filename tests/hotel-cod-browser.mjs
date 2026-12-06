@@ -91,6 +91,11 @@ try {
   const field = name => page.locator(`#hotelForm [name="${name}"]`);
   const row = id => page.locator(`#hotelRows [data-reservation-id="${id}"]`);
   const active = id => row(id).evaluate(element=>element.classList.contains("cod-due"));
+  async function search(value) {
+    await page.locator("#hotelQuery").fill(value);
+    await page.locator('#hotelPeriodForm button[type="submit"]').click();
+    return page.locator("#hotelRows [data-reservation-id]").evaluateAll(rows=>rows.map(element=>element.dataset.reservationId));
+  }
   async function save(count) {
     await page.locator("#saveButton").click();
     await page.waitForFunction(expected=>hotelFixture.writes.length===expected || !document.getElementById("formError").hidden, count);
@@ -108,8 +113,10 @@ try {
   await row("blank").click();
   assert.match(await page.locator("#hotelDetailContent").innerText(),/Confirm No\.?[^\n]*\n?[^\n]*LEGACY-BOOKING-774/i);
   assert.match(await page.locator("#hotelDetailContent").innerText(),/내부 예약 ID/);
+  assert.equal(await page.locator("#hotelDetailAgencyCode").innerText(),"—","an old supplier reference does not become an agency code");
   await page.locator("#editHotelDetailButton").click();
   assert.equal(await field("booking_reference").inputValue(),"LEGACY-BOOKING-774","old supplier references prefill Confirm No");
+  assert.equal(await field("agency_booking_code").inputValue(),"");
   assert.equal(await field("cut_off_days").inputValue(),"");
   await page.locator('#hotelDialog [data-close="hotelDialog"]').click();
 
@@ -121,6 +128,7 @@ try {
   await page.locator("#roomItemRows select").nth(1).selectOption("room-1");
   await field("guest_names").fill("Synthetic booking");
   await field("booking_reference").fill("  000-CONF-297  ");
+  await field("agency_booking_code").fill("  000-Đà Lạt-예약  ");
   await field("cut_off_days").fill("-1");
   assert.equal(await field("cut_off_days").evaluate(input=>input.checkValidity()),false);
   await field("cut_off_days").fill("1.5");
@@ -130,9 +138,14 @@ try {
   assert.equal(created.table,"hotel_reservations");
   assert.equal(created.payload.cut_off_days,2,"creation saves an integer COD");
   assert.equal(created.payload.booking_reference,"000-CONF-297","Confirm No uses the existing supplier reference and preserves leading zeros");
+  assert.equal(created.payload.agency_booking_code,"000-Đà Lạt-예약","agency code retains Unicode and leading zeros as independent text");
   assert.notEqual(created.id,created.payload.booking_reference);
   await row(created.id).waitFor();
   assert.ok((await row(created.id).innerText()).includes("000-CONF-297"));
+  assert.equal(await row(created.id).locator(".reservation-agency-code").innerText(),"000-Đà Lạt-예약");
+  assert.deepEqual(await search("đà lạt"),[created.id],"Unicode agency codes are searchable independently of supplier confirmation");
+  assert.deepEqual(await search("000-CONF-297"),[created.id],"the existing hotel confirmation search also works");
+  await search("");
   assert.match(await row(created.id).locator(".reservation-cod").innerText(),/2일 전/);
   assert.equal(await row(created.id).locator(".reservation-cod time").getAttribute("datetime"),"2027-01-02");
 
@@ -162,28 +175,57 @@ try {
   await row(created.id).click();
   const detail=page.locator("#hotelDetailContent");
   for (const value of ["000-CONF-297","Confirm No","COD",created.id]) assert.ok((await detail.innerText()).includes(value));
+  assert.equal(await page.locator("#hotelDetailAgencyCode").innerText(),"000-Đà Lạt-예약");
   await page.locator("#editHotelDetailButton").click();
   assert.equal(await field("cut_off_days").inputValue(),"2");
   assert.equal(await field("booking_reference").inputValue(),"000-CONF-297");
+  assert.equal(await field("agency_booking_code").inputValue(),"000-Đà Lạt-예약");
+  await field("agency_booking_code").fill("  000-Sửa-손님  ");
+  const codeEdited=await save(2);
+  assert.equal(codeEdited.id,created.id);
+  assert.equal(codeEdited.payload.agency_booking_code,"000-Sửa-손님");
+  assert.equal(codeEdited.payload.booking_reference,"000-CONF-297","an agency-code edit preserves hotel confirmation");
+  assert.equal(codeEdited.payload.cut_off_days,2,"an agency-code edit preserves the COD");
+  assert.equal(await active(created.id),false,"changing the agency code does not move the COD window");
+  assert.deepEqual(await search("đà lạt"),[],"the previous agency code no longer matches");
+  assert.equal(await page.locator("#hotelRows td").evaluate(cell=>cell.colSpan),await page.locator("#hotelRows").evaluate(body=>body.closest("table").querySelectorAll("thead th").length),"the empty state spans every visible column");
+  assert.deepEqual(await search("sửa-손님"),[created.id]);
+  await search("");
+  await row(created.id).click();
+  await page.locator("#editHotelDetailButton").click();
   await field("cut_off_days").fill("1");
   await field("booking_reference").fill("CONF-NEW");
-  const edited = await save(2);
+  const edited = await save(3);
   assert.equal(edited.id,created.id);
   assert.equal(edited.payload.cut_off_days,1);
   assert.equal(edited.payload.booking_reference,"CONF-NEW");
+  assert.equal(edited.payload.agency_booking_code,"000-Sửa-손님");
   assert.equal(await active(created.id),true,"editing COD changes the date window, including its new last day");
 
   await row(created.id).click();
   await page.locator("#editHotelDetailButton").click();
   await field("cut_off_days").fill("0");
-  const zero = await save(3);
+  const zero = await save(4);
   assert.equal(zero.payload.cut_off_days,0,"saving zero does not become a blank value");
+  assert.equal(zero.payload.agency_booking_code,"000-Sửa-손님");
   assert.equal(await active(created.id),true);
+  await row(created.id).click();
+  await page.locator("#editHotelDetailButton").click();
+  await field("agency_booking_code").fill("   ");
+  const codeCleared=await save(5);
+  assert.equal(codeCleared.payload.agency_booking_code,null,"clearing the optional code stores null");
+  assert.equal(codeCleared.payload.cut_off_days,0,"clearing the agency code preserves zero COD");
+  assert.equal(codeCleared.payload.booking_reference,"CONF-NEW");
+  assert.equal(await row(created.id).locator(".reservation-agency-code").innerText(),"—");
+  assert.equal(await active(created.id),true);
+  assert.deepEqual(await search("sửa-손님"),[],"cleared codes can no longer match a search");
+  assert.deepEqual(await search("CONF-NEW"),[created.id],"hotel confirmation remains searchable after clearing the code");
+  await search("");
   await row(created.id).click();
   await page.locator("#editHotelDetailButton").click();
   assert.equal(await field("cut_off_days").inputValue(),"0","zero survives another edit round-trip");
   await field("cut_off_days").fill("");
-  const cleared = await save(4);
+  const cleared = await save(6);
   assert.equal(cleared.payload.cut_off_days,null,"clearing COD persists null rather than zero");
   assert.equal(cleared.payload.booking_reference,"CONF-NEW","COD-only edits preserve the confirmation number");
   assert.equal(await active(created.id),false,"clearing COD removes an otherwise active highlight");
@@ -193,7 +235,7 @@ try {
   assert.equal(await page.locator("#hotelRows [data-reservation-id]").count(),1);
   assert.equal(await row(created.id).count(),1,"existing booking-reference search still works");
   assert.deepEqual(errors,[]);
-  console.log("Hotel COD browser passed: create/edit/clear, distinct identifiers, inclusive COD limits, adjacent dates, zero, and cross-year Vietnam time.");
+  console.log("Hotel booking-code and COD browser passed: independent identifiers, Unicode and leading zeros, edit/clear/search, inclusive COD limits, zero, and cross-year Vietnam time.");
 } finally {
   await browser.close();
 }

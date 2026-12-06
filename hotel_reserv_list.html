@@ -78,7 +78,7 @@
           <label><span class="qr-label">시작일 / Từ ngày</span><input class="qr-input" id="hotelFromDate" type="date" min="1900-01-01" max="9999-12-31" /></label>
           <label><span class="qr-label">종료일 / Đến ngày</span><input class="qr-input" id="hotelToDate" type="date" min="1900-01-01" max="9999-12-31" /></label>
           <label><span class="qr-label">예약 상태 / Trạng thái</span><select class="qr-select" id="hotelStatus"><option value="in_progress">진행중 / Đang xử lý</option><option value="completed">완료 / Hoàn tất</option><option value="all">전체 / Tất cả</option></select></label>
-          <label class="hotel-wide"><span class="qr-label">예약 검색 / Tìm đặt phòng</span><input class="qr-input" id="hotelQuery" type="search" maxlength="200" placeholder="호텔 확인번호·호텔·투숙객 / Mã xác nhận·khách sạn·khách" /></label>
+          <label class="hotel-wide"><span class="qr-label">예약 검색 / Tìm đặt phòng</span><input class="qr-input" id="hotelQuery" type="search" maxlength="200" placeholder="호텔 확인번호·여행사 코드·호텔·투숙객 / Mã khách sạn·mã lữ hành·khách sạn·khách" /></label>
           <button class="qr-btn qr-btn-primary" type="submit">조회 / Tra cứu</button><button class="qr-btn" id="allHotelDatesButton" type="button">전체 기간 / Toàn bộ</button>
         </fieldset>
         <p class="hotel-error" id="hotelPeriodError" role="alert" hidden></p>
@@ -91,7 +91,7 @@
           <th>호텔명 / Khách sạn</th><th>체크인 / Nhận phòng</th><th>예약 마감 (COD) / Hạn chót đặt phòng</th><th>체크아웃 / Trả phòng</th><th>인원·객실 / Khách·phòng</th>
           <th>투숙객 명단 / Danh sách khách</th><th>요금 방식 / Loại giá</th><th>객실 매입 / Mua phòng</th><th>객실 매출 / Bán phòng</th>
           <th>식사 매입 / Mua bữa ăn</th><th>식사 매출 / Bán bữa ăn</th><th>추가 침대 매입 / Mua giường phụ</th><th>추가 침대 매출 / Bán giường phụ</th><th>총 매입 / Tổng mua</th><th>총 매출 / Tổng bán</th>
-          <th>계약금 / Tiền cọc</th><th>잔금 / Tiền còn lại đã thu</th><th>입금 합계 / Tổng đã thu</th><th>호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn</th><th>비고 / Ghi chú</th><th>상태 / Trạng thái</th>
+          <th>계약금 / Tiền cọc</th><th>잔금 / Tiền còn lại đã thu</th><th>입금 합계 / Tổng đã thu</th><th>호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn</th><th>여행사 예약코드 / Mã đặt chỗ của công ty lữ hành</th><th>비고 / Ghi chú</th><th>상태 / Trạng thái</th>
         </tr></thead><tbody id="hotelRows"></tbody></table>
       </div>
     </section>
@@ -163,7 +163,8 @@
       <h2 id="dialogTitle">예약 등록 / Thêm đặt phòng</h2>
       <fieldset class="hotel-fields" id="reservationFields">
         <label><span class="qr-label">호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn <span class="hotel-optional">선택 / Tùy chọn</span></span><input class="qr-input" name="booking_reference" type="text" maxlength="120" autocomplete="off" placeholder="호텔에서 받은 번호 / Mã khách sạn cấp" /></label>
-        <label><span class="qr-label">예약 마감 (COD) / Hạn chót đặt phòng <span class="hotel-optional">선택 / Tùy chọn</span></span><input class="qr-input" name="cut_off_days" type="number" inputmode="numeric" min="0" max="2147483647" step="1" /><span class="hotel-hint">체크인 전 일수 · 당일은 0 / Số ngày trước khi nhận phòng · nhập 0 nếu cùng ngày</span></label>
+        <label><span class="qr-label">여행사 예약코드 / Mã đặt chỗ của công ty lữ hành <span class="hotel-optional">선택 / Tùy chọn</span></span><input class="qr-input" name="agency_booking_code" type="text" maxlength="120" autocomplete="off" placeholder="COMPANY CODE / HANATOUR CODE" /></label>
+        <label class="hotel-wide"><span class="qr-label">예약 마감 (COD) / Hạn chót đặt phòng <span class="hotel-optional">선택 / Tùy chọn</span></span><input class="qr-input" name="cut_off_days" type="number" inputmode="numeric" min="0" max="2147483647" step="1" /><span class="hotel-hint">체크인 전 일수 · 당일은 0 / Số ngày trước khi nhận phòng · nhập 0 nếu cùng ngày</span></label>
         <label class="hotel-wide"><span class="qr-label">호텔 / Khách sạn</span><select class="qr-select" name="hotel_id" id="hotelSelect" required></select></label>
         <label><span class="qr-label">체크인 / Nhận phòng</span><input class="qr-input" name="check_in" type="date" min="1900-01-01" max="9999-12-30" required /></label>
         <label><span class="qr-label">체크아웃 / Trả phòng</span><input class="qr-input" name="check_out" type="date" min="1900-01-02" max="9999-12-31" required /></label>
@@ -215,9 +216,9 @@
   <script src="assets/supabase-client.js"></script>
   <script src="assets/qr-staff.js"></script>
   <script src="assets/dgv-xlsx.js"></script>
-  <script src="assets/hotel-report.js?v=20261206-hotel-cod-1"></script>
+  <script src="assets/hotel-report.js?v=20261206-agency-code-1"></script>
   <script src="assets/hotel-pricing.js?v=20261108-extra-bed-1"></script>
-  <script src="assets/hotel-reserv-list.js?v=20261206-hotel-cod-1"></script>
+  <script src="assets/hotel-reserv-list.js?v=20261206-agency-code-1"></script>
 </body>
 </html>
 
