@@ -27,7 +27,7 @@ try{
    const index=collection.findIndex(x=>x.id===saved.id);if(index<0)collection.push(saved);else collection[index]=saved;
    fixture.writes.push({name,data:structuredClone(this.data)});return{data:structuredClone(saved),error:null};
   }});
-  window.DGV={supabase:{from:getter,rpc:async()=>({data:{},error:null})},collectSupabasePages:async get=>{const name=get().name;return structuredClone(name==='hotel_properties'?fixture.hotels:name==='hotel_room_grades'?fixture.grades:name==='hotel_room_types'?fixture.types:fixture.rows);}};
+  window.DGV={formatYmdInTimeZone:(date,timeZone)=>date.toLocaleDateString('sv-SE',{timeZone}),supabase:{from:getter,rpc:async()=>({data:{},error:null})},collectSupabasePages:async get=>{const name=get().name;return structuredClone(name==='hotel_properties'?fixture.hotels:name==='hotel_room_grades'?fixture.grades:name==='hotel_room_types'?fixture.types:fixture.rows);}};
  });
  await page.addScriptTag({content:await fs.readFile('assets/hotel-reserv-list.js','utf8')});await page.locator('#propertyRows button').first().waitFor();await page.locator('#propertyRows button').first().click();
  check((await page.locator('#roomTypeDialog').innerText()).includes('트윈 / Hai giường đơn'),'new room-kind labels use Double/Twin/Triple in Korean and Vietnamese');

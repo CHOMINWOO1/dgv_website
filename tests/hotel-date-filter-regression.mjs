@@ -74,7 +74,7 @@ class Element {
   replaceChildren(...children) { this.children = children; this.cells = []; }
   append(...children) { this.children.push(...children); }
   insertRow() { const row = new Element(); this.children.push(row); return row; }
-  insertCell() { const cell = new Element(); this.cells.push(cell); return cell; }
+  insertCell(index = this.cells.length) { const cell = new Element(); this.cells.splice(index, 0, cell); return cell; }
   setAttribute() {}
   addEventListener(name, handler) { this.handlers[name] = handler; }
 }
@@ -85,6 +85,7 @@ function setup({ latest = rows, failed = false, blocked = false, duringRefresh =
     close() { this.closed = true; events.push('close'); }, focus() {}, print: () => events.push('print') };
   const context = { Date, Intl, Number, String, Object, Array, Promise, Error,
     busy: false, ready: true, hotels: [], reservations: rows, roomTypes: [], roomGrades: [],
+    codRows: [], renderedCodDate: '', vietnamDate: () => '2026-11-06', updateCodRow: () => {}, refreshCodDate: () => {},
     appliedPeriod: { fromDate: '', toDate: '' }, managedHotel: null, detailReservationId: null,
     moneyText: value => String(value), optionalMoney: value => value == null ? '—' : String(value), roomDescription: () => 'Snapshot', weekdays: [],
     byId, document: { createElement: () => new Element(), querySelectorAll: () => [] },

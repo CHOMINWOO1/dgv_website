@@ -52,6 +52,7 @@ function dataContext({ mixed = true, deposit = "", balance = "0" } = {}) {
   };
   const context = {
     Object, Number, String, pricing, form: {},
+    codDays: () => null,
     FormData: class { [Symbol.iterator]() { return Object.entries(values)[Symbol.iterator](); } },
     field: key => ({ value: values[key], checked: false }), useRoomTypes: mixed,
     roomItems: [{ room_type_id: "rt1", room_count: "2", room_grade: "STANDARD", room_type_version: 3 }, { room_type_id: "rt2", room_count: 1, room_grade: "VIP", room_type_version: 4 }]
@@ -143,6 +144,7 @@ vm.runInNewContext(await readFile(path.join(root, "assets/hotel-report.js"), "ut
 const detailContext = {
   HotelReport: reportContext.HotelReport,
   document: { createElement: tag => new Node(tag) }, byId: id => detailNodes[id], Date, Intl, Number, String,
+  vietnamDate: () => '2026-11-06', reservationCod: () => null, showReservationCod: () => {},
   optionalMoney: value => value == null ? "—" : String(value) + " VND", moneyText: value => String(value) + " VND", roomTypeName: item => item.name
 };
 vm.runInNewContext(`${functionText("renderReservationDetail", "openReservationDetail")}\nthis.run=renderReservationDetail;`, detailContext);

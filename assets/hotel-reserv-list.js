@@ -8,12 +8,18 @@
   const extraBedForm = byId("extraBedForm");
   const pricing = HotelPricing;
   const amount = new Intl.NumberFormat("en-US");
+  const dayMilliseconds = 86_400_000;
+  const maxCodDays = 2_147_483_647;
+  const vietnamDate = (now = new Date()) => DGV.formatYmdInTimeZone(now, "Asia/Ho_Chi_Minh");
   const weekdays = ["일/CN","월/T2","화/T3","수/T4","목/T5","금/T6","토/T7"];
   const roomKinds = ["TWIN", "DOUBLE", "TRIPLE"];
   const rateKeys = ["weekday_purchase", "weekday_sale", "weekend_purchase", "weekend_sale"];
   const roomKindLabel = kind => ({ DOUBLE: "더블 / Giường đôi", TWIN: "트윈 / Hai giường đơn", TRIPLE: "트리플 / Phòng ba" })[kind] || kind;
   let hotels = [];
   let reservations = [];
+  let codRows = [];
+  let renderedCodDate = "";
+  let codRefreshTimer;
   let appliedPeriod = { fromDate: "", toDate: "", status: "in_progress" };
   let roomTypes = [];
   let roomGrades = [];
@@ -37,6 +43,64 @@
   const field = (name) => form.elements.namedItem(name);
   const moneyText = (value) => amount.format(value) + " VND";
   const optionalMoney = value => value == null ? "—" : moneyText(value);
+  const codDays = value => value == null || String(value).trim() === "" ? null : Number(value);
+  const validCodDays = value => Number.isInteger(value) && value >= 0 && value <= maxCodDays;
+
+  function reservationCod(reservation, today) {
+    const days = codDays(reservation.cut_off_days);
+    if (!validCodDays(days)) return null;
+    // Compare calendar dates as UTC midnights after obtaining today's date in Vietnam.
+    const deadlineMs = Date.parse(reservation.check_in + "T00:00:00Z") - days * dayMilliseconds;
+    const daysLeft = (deadlineMs - Date.parse(today + "T00:00:00Z")) / dayMilliseconds;
+    const deadline = new Date(deadlineMs);
+    const year = deadline.getUTCFullYear();
+    const date = year >= 1 && year <= 9999 ? deadline.toISOString().slice(0, 10) : null;
+    const alert = daysLeft === 0 ? "오늘 마감 / Hết hạn hôm nay"
+      : daysLeft === 1 || daysLeft === 2 ? `마감 D-${daysLeft} / Còn ${daysLeft} ngày` : "";
+    return { days, date, alert };
+  }
+
+  function showReservationCod(cell, cod) {
+    cell.textContent = cod ? `${cod.days}일 전 / Trước ${cod.days} ngày` : "—";
+    if (cod?.date) {
+      const time = document.createElement("time");
+      time.dateTime = cod.date;
+      time.textContent = cod.date;
+      cell.append(time);
+    }
+    if (cod?.alert) {
+      const badge = document.createElement("strong");
+      badge.className = "hotel-cod-alert";
+      badge.textContent = cod.alert;
+      cell.append(badge);
+    }
+  }
+
+  function updateCodRow({ row, reservation, cell }, today) {
+    const cod = reservationCod(reservation, today);
+    showReservationCod(cell, cod);
+    row.classList.toggle("cod-due", Boolean(cod?.alert));
+    row.setAttribute("aria-label", reservation.hotel_name + " · " + reservation.check_in + " · 예약 상세 / Chi tiết đặt phòng"
+      + (cod?.alert ? " · " + cod.alert : ""));
+  }
+
+  function refreshCodDate() {
+    const now = new Date();
+    const today = vietnamDate(now);
+    if (renderedCodDate !== today) {
+      renderedCodDate = today;
+      for (const item of codRows) updateCodRow(item, today);
+      const detail = byId("hotelDetailCod");
+      if (detail && byId("hotelDetailDialog").open) {
+        const reservation = reservations.find(record => record.id === detailReservationId);
+        if (reservation) showReservationCod(detail, reservationCod(reservation, today));
+      }
+    }
+    clearTimeout(codRefreshTimer);
+    const nextMidnight = Date.parse(today + "T00:00:00+07:00") + dayMilliseconds;
+    codRefreshTimer = setTimeout(refreshCodDate, Math.max(1, nextMidnight - now.getTime()));
+  }
+
   function rawMoneyInput(value) {
     const text = String(value ?? "").trim();
     if (/^[0-9,]+$/.test(text)) return text.replace(/,/g, "");
@@ -173,7 +237,9 @@
     }
     byId("hotelCount").textContent = hotels.length + "개 / khách sạn";
     const visibleReservations = HotelReport.filterRows(reservations, appliedPeriod);
-    const body = renderRows("hotelRows", visibleReservations, "조회 조건에 해당하는 예약이 없습니다. / Không có đặt phòng theo điều kiện đã chọn.", 20);
+    const body = renderRows("hotelRows", visibleReservations, "조회 조건에 해당하는 예약이 없습니다. / Không có đặt phòng theo điều kiện đã chọn.", 21);
+    codRows = [];
+    const today = vietnamDate();
     for (const reservation of visibleReservations) {
       const row = body.insertRow();
       const mode = reservation.pricing_mode === "standard"
@@ -194,10 +260,14 @@
       row.cells[3].className = "hotel-guests";
       row.cells[17].className = "hotel-guests";
       row.cells[18].className = "hotel-guests";
+      const codCell = row.insertCell(2);
+      codCell.className = "reservation-cod";
+      const codRow = { row, reservation, cell: codCell };
+      codRows.push(codRow);
+      updateCodRow(codRow, today);
       row.dataset.reservationId = reservation.id;
       row.tabIndex = 0;
       row.setAttribute("aria-haspopup", "dialog");
-      row.setAttribute("aria-label", reservation.hotel_name + " · " + reservation.check_in + " · 예약 상세 / Chi tiết đặt phòng");
       row.addEventListener("click", event => {
         if (event.target.closest("button,a,input,select,textarea") || window.getSelection()?.toString().trim()) return;
         openReservationDetail(reservation.id);
@@ -209,6 +279,8 @@
       });
     }
     byId("listCount").textContent = visibleReservations.length + "건 / đặt phòng";
+    renderedCodDate = today;
+    refreshCodDate();
     updatePeriodStatus();
     if (managedHotel && byId("roomTypeDialog").open) renderRoomTypes();
     if (detailReservationId && byId("hotelDetailDialog").open) {
@@ -239,12 +311,17 @@
       description.textContent = value == null || value === "" ? "—" : String(value);
       pair.append(term, description);
       section.append(pair);
+      return description;
     };
     const info = card("예약 정보 / Thông tin đặt phòng");
     detail(info, "호텔 / Khách sạn", record.hotel_name);
-    detail(info, "예약번호 / Mã đặt phòng", record.booking_reference);
+    detail(info, "호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn", record.booking_reference);
     detail(info, "상태 / Trạng thái", HotelReport.statusLabel(record));
     detail(info, "체크인 / Nhận phòng", record.check_in);
+    const cod = detail(info, "예약 마감 (COD) / Hạn chót đặt phòng", null);
+    cod.id = "hotelDetailCod";
+    cod.className = "reservation-cod";
+    showReservationCod(cod, reservationCod(record, vietnamDate()));
     detail(info, "체크아웃 / Trả phòng", record.check_out);
     detail(info, "투숙객 인원 / Số khách", record.guest_count);
     detail(info, "객실 수 / Số phòng", record.room_count);
@@ -765,6 +842,10 @@
     const data = Object.fromEntries(new FormData(form));
     data.guest_names = data.guest_names.trim();
     data.booking_reference = String(data.booking_reference ?? "").trim() || null;
+    data.cut_off_days = codDays(data.cut_off_days);
+    if (data.cut_off_days !== null && !validCodDays(data.cut_off_days)) {
+      throw new Error("COD는 0 이상의 정수로 입력해 주세요. / Nhập COD là số nguyên không âm.");
+    }
     data.includes_meals = field("includes_meals").checked;
     for (const key of ["room_count","guest_count","room_purchase_amount","room_sale_amount","meal_purchase_amount","meal_sale_amount","extra_bed_count"]) {
       data[key] = Number(data[key] ?? 0);
@@ -1103,6 +1184,9 @@
     await refresh();
     setBusy(false);
   });
+  document.addEventListener("visibilitychange", () => { if (ready && !document.hidden) refreshCodDate(); });
+  window.addEventListener("focus", () => { if (ready) refreshCodDate(); });
+  window.addEventListener("pageshow", () => { if (ready) refreshCodDate(); });
   async function start() {
     try {
       await QRStaff.requireLogin({ roles: ["manager", "admin"], preferredRole: "manager" });

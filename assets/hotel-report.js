@@ -12,6 +12,8 @@
   };
   const money = value => value === null ? "-" : value.toLocaleString("en-US");
   const display = value => text(value).trim() || "-";
+  const confirmationLabel = "호텔 확인번호 (Confirm No.) / Mã xác nhận khách sạn";
+  const cutOffLabel = "COD (체크인 며칠 전) / Số ngày trước nhận phòng";
   const numericCell = value => ({ value: number(value), style: "integer" });
   const textCell = value => ({ value: text(value), style: "wrapped" });
   const header = labels => labels.map(value => ({ value, style: "header" }));
@@ -109,8 +111,9 @@
     const labelValue = (label, value) => `<div><dt>${label}</dt><dd>${escape(display(value))}</dd></div>`;
     const amountRow = (label, purchase, sale) => `<tr><th>${label}</th><td class="number">${money(number(purchase))}</td><td class="number">${money(number(sale))}</td></tr>`;
     const bookings = rows.map((row, index) => `<section class="reservation">
-      <header class="bookingHeading"><h2>${index + 1}. ${escape(display(row.hotel_name))}</h2><p>예약번호 / Mã đặt phòng: ${escape(display(row.booking_reference))}</p><p>내부 예약 ID / ID nội bộ: ${escape(display(row.id))}</p></header>
+      <header class="bookingHeading"><h2>${index + 1}. ${escape(display(row.hotel_name))}</h2><p>${confirmationLabel}: ${escape(display(row.booking_reference))}</p><p>내부 예약 ID / ID nội bộ: ${escape(display(row.id))}</p></header>
       <dl class="info">${labelValue("체크인 / Nhận phòng", row.check_in)}${labelValue("체크아웃 / Trả phòng", row.check_out)}
+      ${labelValue(cutOffLabel, row.cut_off_days)}
       ${labelValue("인원·객실 / Khách·phòng", `${money(number(row.guest_count))}명 / khách · ${money(number(row.room_count))}객실 / phòng`)}
       ${labelValue("요금 방식 / Loại giá", mode(row.pricing_mode))}${labelValue("상태 / Trạng thái", statusLabel(row))}
       ${labelValue("주중·주말 박수 / Đêm thường·cuối tuần", `${money(number(row.weekday_nights))} / ${money(number(row.weekend_nights))}`)}
@@ -141,15 +144,16 @@
   function workbookOptions(values, value) {
     const period = { ...normalizePeriod(value), query: text(value?.query).trim(), status: value?.status };
     const rows = filterRows(values, period);
-    const labels = ["예약번호 / Mã đặt phòng", "호텔명 / Khách sạn", "체크인 / Nhận phòng", "체크아웃 / Trả phòng", "인원 / Số khách", "객실 수 / Số phòng", "투숙객 명단 / Danh sách khách", "룸타입·등급·객실 / Loại·hạng·số phòng", "요금 방식 / Loại giá", "주중 박수 / Đêm ngày thường", "주말 박수 / Đêm cuối tuần", "식사 포함 / Có bữa ăn", "객실 매입 / Mua phòng", "객실 매출 / Bán phòng", "식사 매입 / Mua bữa ăn", "식사 매출 / Bán bữa ăn", "총 매입 / Tổng mua", "총 매출 / Tổng bán", "계약금 / Tiền cọc", "잔금 / Tiền còn lại đã thu", "입금 합계 / Tổng đã thu", "비고 / Ghi chú"];
+    const labels = ["내부 예약 ID / ID đặt phòng nội bộ", "호텔명 / Khách sạn", "체크인 / Nhận phòng", "체크아웃 / Trả phòng", "인원 / Số khách", "객실 수 / Số phòng", "투숙객 명단 / Danh sách khách", "룸타입·등급·객실 / Loại·hạng·số phòng", "요금 방식 / Loại giá", "주중 박수 / Đêm ngày thường", "주말 박수 / Đêm cuối tuần", "식사 포함 / Có bữa ăn", "객실 매입 / Mua phòng", "객실 매출 / Bán phòng", "식사 매입 / Mua bữa ăn", "식사 매출 / Bán bữa ăn", "총 매입 / Tổng mua", "총 매출 / Tổng bán", "계약금 / Tiền cọc", "잔금 / Tiền còn lại đã thu", "입금 합계 / Tổng đã thu", "비고 / Ghi chú"];
     const reservationRows = rows.map(row => [textCell(row.id), textCell(row.hotel_name), dateCell(row.check_in), dateCell(row.check_out), numericCell(row.guest_count), numericCell(row.room_count), textCell(guests(row.guest_names)), textCell(roomDescription(row)), textCell(mode(row.pricing_mode)), numericCell(row.weekday_nights), numericCell(row.weekend_nights), textCell(row.includes_meals === true ? "포함 / Có" : row.includes_meals === false ? "미포함 / Không" : ""),
       ...["room_purchase_amount", "room_sale_amount", "meal_purchase_amount", "meal_sale_amount", "purchase_amount", "sale_amount", "deposit_amount", "balance_amount"].map(key => numericCell(row[key])), numericCell(received(row)), textCell(row.note)]);
-    labels[0] = "내부 예약 ID / ID đặt phòng nội bộ";
-    labels.push("예약번호 / Mã đặt phòng", "상태 / Trạng thái");
+    labels.push(confirmationLabel, "상태 / Trạng thái");
     reservationRows.forEach((row, index) => row.push(textCell(rows[index].booking_reference), textCell(statusLabel(rows[index]))));
     labels.push("추가 침대 수 / Số giường phụ", "추가 침대 1박 매입 / Giá mua giường mỗi đêm", "추가 침대 1박 판매 / Giá bán giường mỗi đêm", "추가 침대 매입 / Tổng mua giường phụ", "추가 침대 매출 / Tổng bán giường phụ");
     reservationRows.forEach((row,index) => { const saved=rows[index]; row.push(numericCell(saved.extra_bed_count ?? 0), numericCell(saved.extra_bed_rate_snapshot?.purchase), numericCell(saved.extra_bed_rate_snapshot?.sale), numericCell(saved.extra_bed_purchase_amount ?? 0), numericCell(saved.extra_bed_sale_amount ?? 0)); });
-    const roomLabels = ["내부 예약 ID / ID đặt phòng nội bộ", "호텔명 / Khách sạn", "룸타입 ID / Mã loại phòng", "룸타입명 / Tên loại phòng", "등급 / Hạng", "객실 수 / Số phòng", "주중 박수 / Đêm ngày thường", "주말 박수 / Đêm cuối tuần", "주중 매입 단가 / Giá mua ngày thường", "주중 매출 단가 / Giá bán ngày thường", "주말 매입 단가 / Giá mua cuối tuần", "주말 매출 단가 / Giá bán cuối tuần", "객실 매입 / Mua phòng", "객실 매출 / Bán phòng", "예약번호 / Mã đặt phòng"];
+    labels.push(cutOffLabel);
+    reservationRows.forEach((row, index) => row.push(numericCell(rows[index].cut_off_days)));
+    const roomLabels = ["내부 예약 ID / ID đặt phòng nội bộ", "호텔명 / Khách sạn", "룸타입 ID / Mã loại phòng", "룸타입명 / Tên loại phòng", "등급 / Hạng", "객실 수 / Số phòng", "주중 박수 / Đêm ngày thường", "주말 박수 / Đêm cuối tuần", "주중 매입 단가 / Giá mua ngày thường", "주중 매출 단가 / Giá bán ngày thường", "주말 매입 단가 / Giá mua cuối tuần", "주말 매출 단가 / Giá bán cuối tuần", "객실 매입 / Mua phòng", "객실 매출 / Bán phòng", confirmationLabel];
     const detailRows = rows.flatMap(row => {
       const savedItems = roomItems(row);
       const items = savedItems.length ? savedItems : [{ ...row, name: "기존 요금 / Giá đã lưu", room_type_id: null, room_grade: null }];
@@ -162,9 +166,9 @@
     return {
       filename: period.fromDate ? `hotel-reservations_${period.fromDate}_${period.toDate}.xlsx` : "hotel-reservations.xlsx",
       sheets: [
-        { name: "호텔 예약", freezeRows: 4, columnWidths: [38, 24, 21, 21, 12, 12, 36, 48, 24, 17, 17, 18, 22, 22, 22, 22, 22, 22, 22, 22, 22, 40, 28, 24, 16, 26, 26, 24, 24],
+        { name: "호텔 예약", freezeRows: 4, columnWidths: [38, 24, 21, 21, 12, 12, 36, 48, 24, 17, 17, 18, 22, 22, 22, 22, 22, 22, 22, 22, 22, 40, 36, 24, 16, 26, 26, 24, 24, 30],
           rows: [[{ value: "호텔 예약 현황 / Danh sách đặt phòng", style: "title" }], [textCell(`${periodLabel(period)} · 전체 ${rows.length}건 / Tổng ${rows.length} đặt phòng · VND`)], [textCell("저장된 예약 금액 기준 / Theo số tiền đã lưu. 빈 금액은 미입력 / Ô trống: chưa nhập.")], header(labels), ...reservationRows],
-          merges: ["A1:AC1", "A2:AC2", "A3:AC3"], autoFilterRange: `A4:AC${Math.max(4, reservationRows.length + 4)}` },
+          merges: ["A1:AD1", "A2:AD2", "A3:AD3"], autoFilterRange: `A4:AD${Math.max(4, reservationRows.length + 4)}` },
         { name: "룸타입 저장 요금", freezeRows: 4, columnWidths: [38, 24, 38, 25, 20, 12, 18, 18, 24, 24, 24, 24, 22, 22, 28],
           rows: [[{ value: "룸타입 저장 요금 / Giá loại phòng đã lưu", style: "title" }], [textCell(`${periodLabel(period)} · 단가: VND / 1객실·1박 / Giá VND mỗi phòng mỗi đêm`)], [textCell("예약에 저장된 스냅샷 기준. 현재 호텔 요금으로 다시 계산하지 않습니다. / Theo giá đã lưu, không tính lại theo giá hiện tại.")], header(roomLabels), ...detailRows],
           merges: ["A1:O1", "A2:O2", "A3:O3"], autoFilterRange: `A4:O${Math.max(4, detailRows.length + 4)}` }

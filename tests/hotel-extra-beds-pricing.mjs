@@ -16,8 +16,8 @@ for(const quantity of [-1,0.5,10001,'no'])assert.throws(()=>pricing.price({...da
 assert.throws(()=>pricing.price({...data,extra_bed_count:10000},{...hotel,extra_bed_sale:999999999999},null,[type]),/금액/);
 const row={...previous,id:'r',hotel_name:'Test Hotel',guest_count:2,guest_names:'A; B',booking_reference:'H-0001',deposit_amount:null,balance_amount:null};
 const html=report.renderHtml([row]);assert.ok(html.includes('Giường phụ'));assert.ok(html.includes('900,000'));assert.ok(html.includes('150,000'));
-const book=report.workbookOptions([row]);assert.equal(book.sheets[0].rows[4].length,29);assert.equal(book.sheets[0].rows[4][24].value,2);assert.equal(book.sheets[0].rows[4][25].value,100000);assert.equal(book.sheets[0].rows[4][26].value,150000);assert.equal(book.sheets[0].rows[4][27].value,600000);assert.equal(book.sheets[0].rows[4][28].value,900000);
-assert.equal(book.sheets[0].autoFilterRange,'A4:AC5');assert.equal(book.sheets[0].rows[4][17].value,9900000);
+const book=report.workbookOptions([row]);assert.equal(book.sheets[0].rows[4].length,30);assert.equal(book.sheets[0].rows[4][24].value,2);assert.equal(book.sheets[0].rows[4][25].value,100000);assert.equal(book.sheets[0].rows[4][26].value,150000);assert.equal(book.sheets[0].rows[4][27].value,600000);assert.equal(book.sheets[0].rows[4][28].value,900000);
+assert.equal(book.sheets[0].autoFilterRange,'A4:AD5');assert.equal(book.sheets[0].rows[4][17].value,9900000);
 assert.equal(report.status({...row,deposit_amount:0,balance_amount:9900000}),'completed');assert.equal(report.status({...row,deposit_amount:0,balance_amount:9000000}),'in_progress');
 console.log('Hotel extra-bed per-night pricing, saved rates, totals, status and print/Excel contracts passed.');
 

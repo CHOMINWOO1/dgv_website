@@ -41,7 +41,7 @@ assert.equal(JSON.stringify(input), before, "exports must preserve all original 
 assert.equal(workbook.sheets.length, 2);
 const main = workbook.sheets[0];
 const details = workbook.sheets[1];
-assert.equal(main.rows[4].length, 29);
+assert.equal(main.rows[4].length, 30);
 assert.equal(details.rows[4].length, 15);
 assert.equal(main.rows[4][16].value, 4_000_000);
 assert.equal(main.rows[4][17].value, 5_150_000);
@@ -181,7 +181,7 @@ assert.equal(report.workbookOptions(periodRows, noMatches).sheets[1].rows.length
 assert.equal(report.workbookOptions(periodRows).filename, "hotel-reservations.xlsx");
 assert.equal(report.workbookOptions(periodRows).sheets[0].rows.length, 8, "omitting the new period keeps the established all-records API");
 assert.match(report.renderHtml(periodRows), /전체 기간 \/ Toàn bộ/);
-const referenced = [{ ...modern, booking_reference: '000099-Đà Lạt <VIP>' }, { ...legacy, booking_reference: null }];
+const referenced = [{ ...modern, cut_off_days: 0, booking_reference: '000099-Đà Lạt <VIP>' }, { ...legacy, booking_reference: null }];
 const paymentCases = [
  { ...modern, id:'partial', sale_amount:1000000, deposit_amount:200000, balance_amount:700000 },
  { ...modern, id:'exact', sale_amount:1000000, deposit_amount:200000, balance_amount:800000 },
@@ -203,9 +203,13 @@ assert.equal(report.filterRows(referenced, {query:'000099-đà lạt'}).length, 
 const referenceHtml = report.renderHtml(referenced, {query:'000099'});
 assert.match(referenceHtml, /000099-Đà Lạt &lt;VIP&gt;/);
 assert.match(referenceHtml, /내부 예약 ID/);
+assert.match(referenceHtml, /Confirm No\./);
+assert.match(referenceHtml, /COD[^<]*<\/dt><dd>0<\/dd>/);
 assert.equal((referenceHtml.match(/class="reservation"/g)||[]).length, 1);
 const referenceBook = report.workbookOptions(referenced, {query:'000099'});
 assert.equal(referenceBook.sheets[0].rows.length, 5);
+assert.equal(referenceBook.sheets[0].rows[4][29].value, 0);
+assert.equal(main.rows[5][29].value, null);
 assert.equal(referenceBook.sheets[0].rows[4][22].value, '000099-Đà Lạt <VIP>');
 assert.equal(referenceBook.sheets[1].rows[4][14].value, '000099-Đà Lạt <VIP>');
 assert.equal(JSON.stringify(referenced), referenceBefore);
