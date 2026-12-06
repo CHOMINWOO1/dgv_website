@@ -391,7 +391,7 @@
         DGV.collectSupabasePages(() => table("hotel_properties").select("*"),
           { order: [{ column: "name" }, { column: "id" }] }),
         DGV.collectSupabasePages(() => table("hotel_reservations").select("*"),
-          { order: [{ column: "check_in", ascending: false }, { column: "id" }] }),
+          { order: [{ column: "check_in", ascending: true }, { column: "id", ascending: false }] }),
         DGV.collectSupabasePages(() => table("hotel_room_types").select("*"),
           { order: [{ column: "hotel_id" }, { column: "name" }, { column: "id" }] }),
         DGV.collectSupabasePages(() => table("hotel_room_grades").select("*"),

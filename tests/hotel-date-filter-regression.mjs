@@ -92,10 +92,12 @@ function setup({ latest = rows, failed = false, blocked = false, duringRefresh =
     window: { open: () => { events.push('open'); return blocked ? null : popup; }, getSelection: () => null },
     alert: text => events.push(['alert', text]),
     table: name => ({ name, select() { return this; } }),
-    DGV: { collectSupabasePages: async factory => {
+    DGV: { collectSupabasePages: async (factory, options) => {
       const name = factory().name;
       events.push(['query', name]);
       if (name === 'hotel_reservations') {
+        assert.deepEqual(Array.from(options.order, key => [key.column, key.ascending !== false]),
+          [['check_in', true], ['id', false]], 'every page must use the reverse of the previous reservation order, including ties');
         if (duringRefresh) duringRefresh(context, byId);
         if (failed) throw new Error('simulated read failure');
         return latest;
