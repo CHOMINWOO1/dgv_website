@@ -67,11 +67,21 @@ encrypted local storage. **저장 여부 확인** reads that request's server re
 it never inserts a delayed event. If absent, the user must make a fresh face
 check and punch. Browser-data deletion can remove this local recovery reference.
 
+A punch the server explicitly refuses (direction, cooldown, employee eligibility
+or face-revision checks) was not saved, so it is not kept as a pending request.
+The page shows the reason and stays usable for the next employee. Network
+failures, timeouts and every other error are still treated as uncertain.
+
 The database rejects repeated same-direction punches and opposite directions
-within 30 seconds. If a checkout was missed, the next check-in is rejected. Record
-the checkout, then check in after the cooldown; an administrator must review and
-correct the affected day in payroll. A long raw interval is preserved as evidence
-and flagged for review rather than silently treated as valid working time.
+within 30 seconds, with one recovery exception: from 03:00 Vietnam time, a
+check-in is accepted as a new arrival when the last check-in belongs to an earlier
+Vietnam calendar date. The old unmatched check-in stays in history and contributes
+no invented hours; an administrator enters the missed check-out for that day in
+payroll. Before 03:00 the earlier check-in may still be an open overnight shift,
+so a second check-in is rejected and the overnight check-out is expected. A
+same-day duplicate check-in is still rejected. A long raw interval is preserved as
+evidence and flagged for review rather than silently treated as valid working time.
+Touch attendance applies its own midnight rule (see `attendance-touch.md`).
 
 Device access or a shared employee face can be revoked in administrator settings.
 Deleting a shared face applies to every device. Clearing

@@ -98,7 +98,9 @@ export function installAttendanceMock(seed){
         if(profile){if(!profile.template||args.p_face_revision!==profile.face_revision)return failure("PAYROLL_KIOSK_FACE_REFRESH_REQUIRED");}
         else if(!state.grants.some(grant=>grant.device_id===device.device_id&&grant.employee_id===args.p_employee_id))return failure("PAYROLL_KIOSK_NOT_ENROLLED");
         const latest=state.events.filter(event=>event.employee_id===args.p_employee_id).at(-1);
-        if((!latest&&args.p_kind!=="in")||latest?.punch_type===args.p_kind)return failure("PAYROLL_KIOSK_INVALID_SEQUENCE");
+        // Same refusals, in the same order, as payroll_kiosk_punch_checked.
+        if(!latest&&args.p_kind!=="in")return failure("PAYROLL_KIOSK_CHECK_IN_REQUIRED");
+        if(latest?.punch_type===args.p_kind)return failure("PAYROLL_KIOSK_SAME_DIRECTION");
         if(state.losePunchBeforeCommit){state.losePunchBeforeCommit=false;return failure("Synthetic result unknown","FETCH_ERROR");}
         const minute=String(++state.sequence).padStart(2,"0"),event={event_id:crypto.randomUUID(),device_id:device.device_id,employee_id:args.p_employee_id,punch_type:args.p_kind,occurred_at:`2026-10-29T08:${minute}:00`,server_received_at:`2026-10-29T01:${minute}:00Z`,replayed:false,verification:"trusted_kiosk_verification"};
         state.events.push(event);state.receipts[args.p_request_id]=event;
