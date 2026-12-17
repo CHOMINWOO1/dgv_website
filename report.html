@@ -568,19 +568,20 @@
 
     // init
     (async function init(){
+      // 월간 정산은 관리자 전용입니다. 다른 역할로 로그인된 탭도 관리자 비밀번호를 다시 받습니다.
       let identity = await DGV.getIdentity();
-      if (!identity.role){
-        const code = prompt("보안코드를 입력하세요.");
-        if (!code){ location.href = "/"; return; }
+      if (identity.role !== "admin"){
+        const password = prompt("관리자 비밀번호를 입력하세요.");
+        if (!password){ location.href = "/"; return; }
         try{
-          identity = await DGV.signInAs("staff", code);
+          identity = await DGV.signInAs("admin", password);
         }catch(error){
-          alert("코드가 올바르지 않습니다.");
+          alert("관리자 비밀번호가 올바르지 않습니다.");
           location.href = "/";
           return;
         }
       }
-      if (!["staff", "admin"].includes(identity.role)){ location.href = "/"; return; }
+      if (identity.role !== "admin"){ location.href = "/"; return; }
       buildBranch();
       setThisMonth();
     })();

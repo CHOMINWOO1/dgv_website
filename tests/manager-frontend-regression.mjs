@@ -163,8 +163,9 @@ assert.doesNotMatch(hiddenReservCheck, /signInAsAny|"manager"/);
 assert.match(hiddenReservCheck, /ORIGINAL_VIEW \? \["admin"\] : \["staff", "admin"\]/);
 assert.doesNotMatch(hiddenReservAdmin, /signInAsAny|"manager"/);
 assert.match(hiddenReservAdmin, /identity\.role === "admin"/);
-assert.doesNotMatch(report, /"manager"/);
-assert.match(report, /\["staff", "admin"\]\.includes\(identity\.role\)/);
+assert.doesNotMatch(report, /"manager"|"staff"|signInAsAny/);
+assert.match(report, /if \(identity\.role !== "admin"\)\{ location\.href = "\/"; return; \}/);
+assert.match(report, /DGV\.signInAs\("admin", password\)/);
 assert.match(codeAdmin, /if \(identity\.role === "admin"\) return true/);
 assert.match(codeAdmin, /DGV\.signInAs\("admin", pass\)/);
 
