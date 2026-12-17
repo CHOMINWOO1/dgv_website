@@ -722,7 +722,9 @@ new action. Never submit a delayed request as if it happened at the earlier time
 An identical request UUID returns the original event and time without another
 raw row or revision increment. Reusing it for a different employee, direction
 or device fails. A first `out`, consecutive same-direction events and a direction
-switch within 30 seconds fail. Device revocation is checked before retries.
+switch within 30 seconds fail. The one exception is a face check-in from 03:00
+Vietnam time after an unclosed check-in of an earlier Vietnam calendar date,
+which is recorded as a new arrival. Device revocation is checked before retries.
 All devices share the payroll revision lock so concurrent punches, revocation,
 employee status changes and salary finalization cannot interleave unchecked.
 Missing terms, off-schedule work, rest/leave-day work and a long open shift do

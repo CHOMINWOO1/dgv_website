@@ -119,6 +119,21 @@ try{
   assert.match(await page.locator("#employeeState").innerText(),/퇴근/);assert.equal(await page.locator("#clockIn").isEnabled(),true,"a reload preserves both cycles and permits another return to work");
   assert.deepEqual(await page.evaluate(()=>__attendanceTest.events),twoCycles);
 
+  // A punch the server refuses outright was not saved. The shared kiosk must
+  // stay usable for every employee instead of holding it as an uncertain
+  // request, including after a reload.
+  const beforeRejected=await rpcCount("payroll_kiosk_punch"),receiptsBeforeRejected=await rpcCount("payroll_kiosk_receipt");
+  await page.locator("#clockOut").click();await idle();
+  assert.equal(await rpcCount("payroll_kiosk_punch"),beforeRejected+1,"the refused punch reached the server exactly once");
+  assert.match(await page.locator("#notice").textContent(),/이미 같은 출퇴근 상태입니다[\s\S]*저장되지 않았습니다/);
+  assert.equal(await page.evaluate(()=>DGV_ATTENDANCE_STORE.get("pending")),null,"a definite server refusal leaves no pending request");
+  assert.equal(await page.locator("#pending").isVisible(),false);assert.equal(await page.locator("#employee").isEnabled(),true);
+  assert.equal(await page.locator("#clockIn").isEnabled(),true);assert.equal(await page.locator("#clockOut").isEnabled(),true);
+  assert.equal(await rpcCount("payroll_kiosk_receipt"),receiptsBeforeRejected,"a refused punch needs no receipt lookup");
+  assert.deepEqual(await page.evaluate(()=>__attendanceTest.events),twoCycles,"a refused punch saves nothing");
+  await reload();assert.equal(await page.locator("#pending").isVisible(),false);assert.equal(await page.locator("#employee").isEnabled(),true);
+  await page.locator("#employee").selectOption(ids[0]);assert.equal(await page.locator("#clockIn").isEnabled(),true,"the kiosk is still usable after a refused punch and a reload");
+
   await page.locator("#employee").selectOption(ids[0]);await page.evaluate(()=>{__attendanceTest.losePunchBeforeCommit=true;});await page.locator("#clockIn").click();await idle();
   const failedCount=await rpcCount("payroll_kiosk_punch");await page.locator("#checkReceipt").click();await idle();
   assert.equal(await rpcCount("payroll_kiosk_punch"),failedCount);assert.equal(await page.evaluate(()=>__attendanceTest.events.length),4);assert.match(await page.locator("#notice").textContent(),/저장된 기록이 없습니다/);
@@ -171,5 +186,5 @@ try{
   assert.ok(await page.evaluate(()=>DGV_ATTENDANCE_STORE.get("registration")),"the encrypted registration draft remains available for an explicit safe retry");
   assert.equal(await page.evaluate(()=>__attendanceTest.calls.filter(call=>call.table).every(call=>["payroll_employees","payroll_attendance_raw"].includes(call.table)&&call.role==="admin")),true,"payroll reads occur only in the ephemeral administrator client");
   assert.deepEqual(errors,[]);
-  console.log("Attendance browser passed: admin-only setup, shared-roster unregistered guidance, real encrypted local storage, central face consent/revision, face mismatch/test-only paths, two same-day in/out cycles, receipt-only recovery across reload, cancellation retry, closed-session enrollment guard and revoked-device lockout.");
+  console.log("Attendance browser passed: admin-only setup, shared-roster unregistered guidance, real encrypted local storage, central face consent/revision, face mismatch/test-only paths, two same-day in/out cycles, a refused punch that leaves the kiosk usable, receipt-only recovery across reload, cancellation retry, closed-session enrollment guard and revoked-device lockout.");
 }finally{await context.close();await browser.close();await new Promise(resolve=>server.close(resolve));}

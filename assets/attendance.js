@@ -296,6 +296,10 @@
       if(signal.aborted)cancel();
     });
   }
+  // The punch function raises these only after it has looked the request ID up
+  // and before it inserts anything, so the answer is final: this request was not
+  // saved. Network failures, timeouts and any other error remain uncertain.
+  const punchRejected = error => /PAYROLL_KIOSK_(?:SAME_DIRECTION|CHECK_IN_REQUIRED|COOLDOWN|EMPLOYEE_NOT_ACTIVE|FACE_NOT_REGISTERED|FACE_REVISION_CHANGED)/.test(String(error?.message));
   function progress(id) {const signal=state.abort?.signal;return value=>{if(signal?.aborted||!state.busy)return;const message=value.message+(value.total?` (${(value.sampleIndex||0)+1}/${value.total})`:"");$(id).textContent=message;state.busyReason=message;$("employeeAvailability").textContent=availability(selected());};}
   async function confirmFace(kind) {
     const row=selected(),registered=faceFor(row);
@@ -321,10 +325,19 @@
     if(signal.aborted||document.hidden){await storage.remove("pending");state.pending=null;throw new DOMException("Cancelled","AbortError");}
     // A cancelled response can still have committed. The durable request receipt
     // is checked instead of manufacturing a later clock time by blind retries.
+    let receipt;
     try {
-      const receipt=await rpc(kiosk,"payroll_kiosk_punch",{p_token:state.device.token,p_employee_id:row.id,p_kind:kind,p_request_id:request.requestId,p_face_revision:currentFace.faceRevision});
+      receipt=await rpc(kiosk,"payroll_kiosk_punch",{p_token:state.device.token,p_employee_id:row.id,p_kind:kind,p_request_id:request.requestId,p_face_revision:currentFace.faceRevision});
       await complete(receipt,request);
     }catch(error){
+      if(!receipt&&punchRejected(error)){
+        // Nothing was saved, so there is no receipt to recover. Keeping this
+        // request pending would lock the shared kiosk for every employee.
+        await storage.remove("pending");state.pending=null;
+        notice(`${errorText(error)}\n출퇴근 기록은 저장되지 않았습니다. / Chưa lưu giờ làm.`,true);
+        await refresh({quiet:true});
+        return;
+      }
       notice(`${errorText(error)}\n저장 여부 확인 버튼으로 결과를 확인해 주세요. / Nhấn Kiểm tra để xác nhận đã lưu hay chưa.`,true);
     }
   }
