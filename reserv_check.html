@@ -212,10 +212,10 @@
               <th>TIME</th>
               <th>BRANCH</th>
               <th>GUESTS</th>
-              <th>PRICE</th>
               <th>MENU</th>
               <th>NOTE</th>
               <th>GUIDE</th>
+              <th>PRICE</th>
             </tr>
           </thead>
           <tbody id="tbody">
@@ -442,13 +442,13 @@ async function requireAccessGate(){
             ${r.sales_excluded ? `<div class="muted" style="color:var(--bad);font-weight:900;">매출 제외됨</div>` : ``}
           </td>
           <td>${escapeHtml(String(r.guests_count ?? ""))}</td>
-          <td>${escapeHtml(formatVND(r.price))}</td>
           <td>
             <div class="menu">${escapeHtml(r.menu_ko || "")}</div>
             <div class="muted">${escapeHtml(r.menu_vi || "")}</div>
           </td>
           <td class="note">${escapeHtml(r.note || "")}</td>
           <td>${escapeHtml(r.guide_name || "")}</td>
+          <td>${escapeHtml(formatVND(r.price))}</td>
         </tr>
       `).join("");
     }
