@@ -215,11 +215,10 @@
               <th>MENU</th>
               <th>NOTE</th>
               <th>GUIDE</th>
-              <th>PRICE</th>
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr><td colspan="8" class="muted">불러오는 중...</td></tr>
+            <tr><td colspan="7" class="muted">불러오는 중...</td></tr>
           </tbody>
         </table>
       </div>
@@ -265,13 +264,6 @@ async function requireAccessGate(){
 
     const $ = id => document.getElementById(id);
     function ymd(d){ return DGV.formatLocalYmd(d); }
-
-    function formatVND(n){
-      if(n === null || n === undefined || n === "") return "";
-      const x = Number(n);
-      if(!Number.isFinite(x) || x === 0) return "";
-      return x.toLocaleString("en-US") + " VND";
-    }
 
     function escapeHtml(s){
       return String(s ?? "")
@@ -345,7 +337,7 @@ async function requireAccessGate(){
     function renderLoadError(){
       $("stats").style.display = "none";
       $("stats").innerHTML = "";
-      $("tbody").innerHTML = `<tr><td colspan="8" class="muted">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</td></tr>`;
+      $("tbody").innerHTML = `<tr><td colspan="7" class="muted">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</td></tr>`;
       $("cards").innerHTML = `<div class="muted" style="padding:6px 2px;">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</div>`;
     }
 
@@ -364,7 +356,7 @@ async function requireAccessGate(){
 
         let url =
           `${SUPABASE_URL}/rest/v1/resv_groups` +
-          `?select=id,res_date,res_time,guests_count,price,menu_ko,menu_vi,note,branch,guide_name,confirmed_order_id`;
+          `?select=id,res_date,res_time,guests_count,menu_ko,menu_vi,note,branch,guide_name,confirmed_order_id`;
 
         if(MODE === "today"){
           url += `&res_date=eq.${today}`;
@@ -417,7 +409,6 @@ async function requireAccessGate(){
 
     function renderStats(rows){
       const totalGuests = rows.reduce((a,r)=>a + (Number(r.guests_count)||0), 0);
-      const totalPrice  = rows.reduce((a,r)=>a + (Number(r.price)||0), 0);
 
       $("stats").style.display = rows.length ? "flex" : "none";
       $("stats").innerHTML = `
@@ -429,7 +420,7 @@ async function requireAccessGate(){
     function renderTable(rows){
       const tb = $("tbody");
       if(!rows.length){
-        tb.innerHTML = `<tr><td colspan="8" class="muted">예약이 없습니다.</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="7" class="muted">예약이 없습니다.</td></tr>`;
         return;
       }
 
@@ -448,7 +439,6 @@ async function requireAccessGate(){
           </td>
           <td class="note">${escapeHtml(r.note || "")}</td>
           <td>${escapeHtml(r.guide_name || "")}</td>
-          <td>${escapeHtml(formatVND(r.price))}</td>
         </tr>
       `).join("");
     }
@@ -477,9 +467,6 @@ async function requireAccessGate(){
             </div>
 
             <div class="kv">
-              <div class="k">PRICE</div>
-              <div class="v">${escapeHtml(formatVND(r.price))}</div>
-
               <div class="k">MENU</div>
               <div class="v">
                 <div class="menu">${escapeHtml(r.menu_ko || "")}</div>
