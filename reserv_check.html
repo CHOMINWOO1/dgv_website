@@ -4,6 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Staff - Group Reservations</title>
+  <script>
+    function updateTabletView(){
+      const shortSide = Math.min(window.screen.width, window.screen.height);
+      const tablet = window.matchMedia("(pointer: coarse)").matches && shortSide >= 600 && shortSide <= 1024;
+      document.documentElement.classList.toggle("tablet-view", tablet);
+      document.querySelectorAll("#tbody td[colspan]").forEach(td => td.colSpan = tablet ? 7 : 8);
+    }
+    updateTabletView();
+    window.addEventListener("resize", updateTabletView);
+    document.addEventListener("DOMContentLoaded", updateTabletView);
+    window.matchMedia("(pointer: coarse)").addEventListener("change", updateTabletView);
+  </script>
   <style>
     :root{
       --bg:#faf6ee; --card:#fffdf7; --ink:#3a2a1f; --sub:#6b5444;
@@ -150,6 +162,8 @@
       color:var(--ink);
     }
 
+    .tablet-view .price-field{display:none}
+
     @media (max-width:820px){
       /* 모바일에서는 테이블 숨기고 카드 표시 */
       .table-wrap{display:none}
@@ -215,10 +229,11 @@
               <th>MENU</th>
               <th>NOTE</th>
               <th>GUIDE</th>
+              <th class="price-field">PRICE</th>
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr><td colspan="7" class="muted">불러오는 중...</td></tr>
+            <tr><td colspan="8" class="muted">불러오는 중...</td></tr>
           </tbody>
         </table>
       </div>
@@ -264,6 +279,14 @@ async function requireAccessGate(){
 
     const $ = id => document.getElementById(id);
     function ymd(d){ return DGV.formatLocalYmd(d); }
+
+    function formatVND(n){
+      if(n === null || n === undefined || n === "") return "";
+      const x = Number(n);
+      if(!Number.isFinite(x) || x === 0) return "";
+      return x.toLocaleString("en-US") + " VND";
+    }
+    const tableColumns = () => document.documentElement.classList.contains("tablet-view") ? 7 : 8;
 
     function escapeHtml(s){
       return String(s ?? "")
@@ -337,7 +360,7 @@ async function requireAccessGate(){
     function renderLoadError(){
       $("stats").style.display = "none";
       $("stats").innerHTML = "";
-      $("tbody").innerHTML = `<tr><td colspan="7" class="muted">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</td></tr>`;
+      $("tbody").innerHTML = `<tr><td colspan="${tableColumns()}" class="muted">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</td></tr>`;
       $("cards").innerHTML = `<div class="muted" style="padding:6px 2px;">예약 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</div>`;
     }
 
@@ -356,7 +379,7 @@ async function requireAccessGate(){
 
         let url =
           `${SUPABASE_URL}/rest/v1/resv_groups` +
-          `?select=id,res_date,res_time,guests_count,menu_ko,menu_vi,note,branch,guide_name,confirmed_order_id`;
+          `?select=id,res_date,res_time,guests_count,price,menu_ko,menu_vi,note,branch,guide_name,confirmed_order_id`;
 
         if(MODE === "today"){
           url += `&res_date=eq.${today}`;
@@ -420,7 +443,7 @@ async function requireAccessGate(){
     function renderTable(rows){
       const tb = $("tbody");
       if(!rows.length){
-        tb.innerHTML = `<tr><td colspan="7" class="muted">예약이 없습니다.</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="${tableColumns()}" class="muted">예약이 없습니다.</td></tr>`;
         return;
       }
 
@@ -439,6 +462,7 @@ async function requireAccessGate(){
           </td>
           <td class="note">${escapeHtml(r.note || "")}</td>
           <td>${escapeHtml(r.guide_name || "")}</td>
+          <td class="price-field">${escapeHtml(formatVND(r.price))}</td>
         </tr>
       `).join("");
     }
@@ -467,6 +491,9 @@ async function requireAccessGate(){
             </div>
 
             <div class="kv">
+              <div class="k price-field">PRICE</div>
+              <div class="v price-field">${escapeHtml(formatVND(r.price))}</div>
+
               <div class="k">MENU</div>
               <div class="v">
                 <div class="menu">${escapeHtml(r.menu_ko || "")}</div>
