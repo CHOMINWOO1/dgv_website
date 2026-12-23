@@ -1,20 +1,20 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" class="hide-price">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Staff - Group Reservations</title>
   <script>
-    function updateTabletView(){
+    function updatePriceVisibility(){
       const shortSide = Math.min(window.screen.width, window.screen.height);
-      const tablet = window.matchMedia("(pointer: coarse)").matches && shortSide >= 600 && shortSide <= 1024;
-      document.documentElement.classList.toggle("tablet-view", tablet);
-      document.querySelectorAll("#tbody td[colspan]").forEach(td => td.colSpan = tablet ? 7 : 8);
+      const phone = window.matchMedia("(pointer: coarse)").matches && shortSide < 600;
+      document.documentElement.classList.toggle("hide-price", !phone);
+      document.querySelectorAll("#tbody td[colspan]").forEach(td => td.colSpan = phone ? 8 : 7);
     }
-    updateTabletView();
-    window.addEventListener("resize", updateTabletView);
-    document.addEventListener("DOMContentLoaded", updateTabletView);
-    window.matchMedia("(pointer: coarse)").addEventListener("change", updateTabletView);
+    updatePriceVisibility();
+    window.addEventListener("resize", updatePriceVisibility);
+    document.addEventListener("DOMContentLoaded", updatePriceVisibility);
+    window.matchMedia("(pointer: coarse)").addEventListener("change", updatePriceVisibility);
   </script>
   <style>
     :root{
@@ -162,7 +162,7 @@
       color:var(--ink);
     }
 
-    .tablet-view .price-field{display:none}
+    .hide-price .price-field{display:none}
 
     @media (max-width:820px){
       /* 모바일에서는 테이블 숨기고 카드 표시 */
@@ -286,7 +286,7 @@ async function requireAccessGate(){
       if(!Number.isFinite(x) || x === 0) return "";
       return x.toLocaleString("en-US") + " VND";
     }
-    const tableColumns = () => document.documentElement.classList.contains("tablet-view") ? 7 : 8;
+    const tableColumns = () => document.documentElement.classList.contains("hide-price") ? 7 : 8;
 
     function escapeHtml(s){
       return String(s ?? "")
